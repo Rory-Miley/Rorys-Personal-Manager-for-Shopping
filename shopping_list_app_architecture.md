@@ -1,13 +1,14 @@
-# Household Shopping List Web App — Architecture & Plan
+# RPM-Shop — Web Architecture
 
 ## Project Summary & Goals
-A lightweight, mobile-first Progressive Web App (PWA) built for two users (Android and iOS) to maintain a shared grocery and shopping list.
+A lightweight, self-hosted, mobile-first Progressive Web App (PWA) built for two household users (Android and iOS) to manage recipes and a shared grocery/shopping list.
 
-* **Cross-Platform Access:** Runs smoothly in mobile browsers and can be installed to the home screen on both Android (Chrome) and iPhone (Safari) without app store deployment.
-* **Real-Time Sync:** Adding, checking off, or deleting items on one phone immediately pushes updates to the other phone.
-* **Zero Monthly Cost:** Runs entirely within free-tier quotas using Cloudflare Pages and Firebase's Spark plan (no credit card required).
-* **Zero Home-Network Exposure:** Hosted on edge/cloud infrastructure so your Home Assistant server and home router remain completely closed to external internet traffic.
-* **Store-Ready Reliability:** Supports offline caching so tapping items in grocery store dead zones queues locally and syncs automatically once signal returns.
+* **Cross-Platform PWA:** Runs in mobile browsers and installs to the home screen on both Android (Chrome) and iPhone (Safari) without app store deployment.
+* **Self-Hosted & Local Data:** Runs on the home server (Asahi Linux on Apple Silicon) alongside Home Assistant, keeping all recipes and shopping data in a local SQLite database.
+* **Zero Open Router Ports:** Exposed exclusively through an outbound **Cloudflare Tunnel (`cloudflared`)**, keeping the home router firewall completely closed and the home IP hidden.
+* **Edge Authentication:** Protected by **Cloudflare Access** (Zero Trust) allowlisted to two household email addresses, blocking unauthorized traffic before it reaches the home server.
+* **Real-Time Sync:** Adding, checking off, or editing items on one phone pushes live updates to the other phone over WebSockets (or Server-Sent Events).
+* **Store-Ready Offline Support:** Service Worker caches the app shell, and an offline queue (IndexedDB) stores actions made in grocery store dead zones and syncs them automatically once signal returns.
 
 ---
 
@@ -19,23 +20,33 @@ A lightweight, mobile-first Progressive Web App (PWA) built for two users (Andro
 |     Installed PWA     |          |     Installed PWA     |
 +-----------+-----------+          +-----------+-----------+
             |                                  |
-            |  1. Loads HTML / CSS / JS        |
             +----------------+-----------------+
-                             |
+                             |  1. HTTPS + WebSockets
                              v
             +----------------------------------+
-            |     Cloudflare Pages (Host)      |
-            |  - Free *.pages.dev HTTPS URL    |
-            |  - Unlimited static bandwidth    |
-            +----------------------------------+
-                             
+            |         Cloudflare Edge          |
+            |  - Automatic HTTPS / TLS certs   |
+            |  - Cloudflare Access (2 emails)  |
             +----------------+-----------------+
-            |  2. Auth & Real-Time WebSockets  |
-            v                                  v
+                             |
+                             |  2. Encrypted Outbound Tunnel
+                             |     (No open router ports)
+                             v
 +----------------------------------------------------------+
-|                 Google Firebase (Spark Plan)             |
-|  - Firebase Auth: Restricts access to 2 household users  |
-|  - Cloud Firestore: Stores list & pushes live updates    |
+|         Home Server (Asahi Linux / Apple Silicon)        |
+|                                                          |
+|  +--------------------+      +------------------------+  |
+|  |    cloudflared     | ---> |   RPM-Shop App Server  |  |
+|  |  (Tunnel Daemon)   |      |  - Static PWA Frontend |  |
+|  +--------------------+      |  - REST API + WS Sync  |  |
+|                              +-----------+------------+  |
+|                                          |               |
+|                                          v               |
+|                              +------------------------+  |
+|                              |   SQLite Database      |  |
+|                              |  (lists, items,        |  |
+|                              |   recipes, ingredients) |  |
+|                              +------------------------+  |
 +----------------------------------------------------------+
 ```
 
@@ -45,57 +56,86 @@ A lightweight, mobile-first Progressive Web App (PWA) built for two users (Andro
 
 | Layer | Technology | Role |
 | :--- | :--- | :--- |
-| **Frontend UI** | HTML, CSS, Vanilla JS (or lightweight framework) | Mobile-friendly single-page interface with large tap targets for one-handed store use. |
-| **PWA Wrapper** | `manifest.json` + Service Worker | Enables "Add to Home Screen" full-screen app experience on Android and iOS. |
-| **Web Hosting** | Cloudflare Pages | Serves static assets globally over HTTPS with automatic Git-based deployments. |
-| **Authentication** | Firebase Authentication | Email/Password or Google Sign-In so only you and your spouse can access the list. |
-| **Database & Sync** | Cloud Firestore (`onSnapshot`) | Stores shopping items and streams live changes over WebSockets to open devices. |
+| **Frontend UI** | HTML, CSS, Vanilla JS (ES Modules) | Mobile-first single-page interface with large tap targets for one-handed store use. |
+| **PWA Wrapper** | `manifest.json` + `sw.js` + IndexedDB | Enables "Add to Home Screen", offline asset caching, and offline action queuing. |
+| **Backend & Sync** | Python (FastAPI + Uvicorn) | Serves the static PWA, exposes REST endpoints, and broadcasts live updates via WebSockets. |
+| **Database** | SQLite | Zero-config, single-file local database for shopping items, recipes, and ingredients. |
+| **Edge Proxy & Auth** | Cloudflare Tunnel + Cloudflare Access | Provides valid HTTPS, hides home IP, and enforces 2-user email authentication at the edge. |
+| **Host Environment** | Asahi Linux (`aarch64` / Apple Silicon) | Runs RPM-Shop (via Docker or `systemd`) and `cloudflared` alongside Home Assistant. |
 
 ---
 
 ## Planned File Structure
 
 ```text
-shopping-list-app/
-├── index.html          # Main app shell (login view + active shopping list view)
-├── styles.css          # Mobile-first responsive styling and touch-friendly checkboxes
-├── app.js              # Firebase initialization, Auth handling, and Firestore onSnapshot sync
-├── manifest.json       # PWA metadata (app name, icons, theme color, standalone display)
-├── sw.js               # Service worker for caching static app shell assets
-└── icons/
-    ├── icon-192.png    # Home screen icon (Android / PWA standard)
-    └── icon-512.png    # Splash screen / high-res icon
+Rorys-Personal-Manager-for-Shopping/
+├── README.md                 # Project overview & planned features
+├── shopping_list_app_architecture.md
+├── backend/
+│   ├── main.py               # FastAPI app, REST API, WebSocket broadcast, static file serving
+│   ├── db.py                 # SQLite connection & schema initialization
+│   └── requirements.txt      # Python dependencies (fastapi, uvicorn, etc.)
+├── frontend/
+│   ├── index.html            # Main app shell (Shopping List view + Recipes view)
+│   ├── styles.css            # Mobile-first responsive styling and touch-friendly controls
+│   ├── app.js                # State management, API/WebSocket client, offline queue
+│   ├── manifest.json         # PWA metadata (app name, icons, theme color, standalone display)
+│   ├── sw.js                 # Service worker for caching static app shell assets
+│   └── icons/
+│       ├── icon-192.png      # Home screen icon (Android / PWA standard)
+│       └── icon-512.png      # Splash screen / high-res icon
+└── deploy/
+    ├── Dockerfile            # ARM64-compatible container definition
+    └── compose.yaml          # Optional Docker Compose for app + cloudflared
 ```
 
 ---
 
-## Firestore Data Model
+## SQLite Data Model
 
-### Collection: `items`
-Each document in the `items` collection represents a single shopping list entry:
-
+### Table: `items` (Active Shopping List)
 | Field | Type | Description |
 | :--- | :--- | :--- |
-| `name` | `string` | Item label (e.g., `"Oat milk"`, `"Sourdough bread"`). |
-| `checked` | `boolean` | `false` = still needed; `true` = in cart / purchased. |
-| `category` | `string` *(optional)* | Aisle or group tag (e.g., `"Produce"`, `"Dairy"`) for future sorting. |
-| `createdAt` | `timestamp` | Server timestamp used to order newly added items. |
-| `updatedAt` | `timestamp` | Last modification timestamp to keep state consistent across devices. |
+| `id` | `INTEGER PRIMARY KEY` | Unique item ID. |
+| `name` | `TEXT NOT NULL` | Item label (e.g., `"Oat milk"`, `"Sourdough bread"`). |
+| `quantity` | `REAL` *(optional)* | Numeric amount (e.g., `2`, `500`). |
+| `unit` | `TEXT` *(optional)* | Unit of measure (e.g., `"cans"`, `"g"`, `"lbs"`). |
+| `category` | `TEXT` *(optional)* | Aisle or group tag (e.g., `"Produce"`, `"Dairy"`). |
+| `notes` | `TEXT` *(optional)* | Short shopping note (e.g., `"unsalted"`). |
+| `checked` | `INTEGER NOT NULL` | `0` = needed; `1` = in cart / purchased. |
+| `recipe_id` | `INTEGER` *(nullable)* | Links back to `recipes.id` if added from a recipe. |
+| `created_at` | `TEXT NOT NULL` | ISO-8601 creation timestamp. |
+| `updated_at` | `TEXT NOT NULL` | ISO-8601 last modification timestamp. |
+
+### Table: `recipes`
+| Field | Type | Description |
+| :--- | :--- | :--- |
+| `id` | `INTEGER PRIMARY KEY` | Unique recipe ID. |
+| `title` | `TEXT NOT NULL` | Recipe name (e.g., `"Weeknight Stir Fry"`). |
+| `servings` | `INTEGER` | Base serving count for scaling ingredients. |
+| `prep_time` | `TEXT` *(optional)* | Prep duration (e.g., `"15 min"`). |
+| `cook_time` | `TEXT` *(optional)* | Cook duration (e.g., `"25 min"`). |
+| `instructions` | `TEXT` | Step-by-step cooking instructions (Markdown/plain text). |
+| `source_url` | `TEXT` *(optional)* | Original recipe link if imported/referenced. |
+| `tags` | `TEXT` *(optional)* | Comma-separated tags (e.g., `"Quick,Vegetarian"`). |
+| `created_at` | `TEXT NOT NULL` | ISO-8601 creation timestamp. |
+| `updated_at` | `TEXT NOT NULL` | ISO-8601 last modification timestamp. |
+
+### Table: `recipe_ingredients`
+| Field | Type | Description |
+| :--- | :--- | :--- |
+| `id` | `INTEGER PRIMARY KEY` | Unique ingredient row ID. |
+| `recipe_id` | `INTEGER NOT NULL` | Foreign key to `recipes.id` (`ON DELETE CASCADE`). |
+| `name` | `TEXT NOT NULL` | Ingredient name. |
+| `quantity` | `REAL` *(optional)* | Numeric amount for base servings. |
+| `unit` | `TEXT` *(optional)* | Unit of measure. |
+| `category` | `TEXT` *(optional)* | Default grocery aisle/category. |
 
 ---
 
 ## Security Plan
 
-1. **No Public Database Access:** Firestore will not run in open test mode.
-2. **Allowlisted Household Accounts:** Firebase Authentication will handle sign-in, and Firestore Security Rules will explicitly allow reads and writes **only** if `request.auth.token.email` matches your email or your spouse's email.
-3. **Offline Persistence:** Enable Firestore persistent local cache in `app.js` so momentary drops in store cellular reception do not interrupt checking off items.
-
----
-
-## Next Implementation Steps
-
-1. Create a free Firebase project (Spark plan), enable **Authentication**, and create a **Cloud Firestore** database.
-2. Configure Firestore Security Rules locked to your two email addresses.
-3. Build `index.html`, `styles.css`, `app.js`, and `manifest.json`.
-4. Push the repository to GitHub/GitLab and connect it to **Cloudflare Pages** for automatic deployment.
-5. Open the `*.pages.dev` URL on both phones, sign in once, and tap **Add to Home Screen**.
+1. **Closed Home Router:** No ports (`80`, `443`, etc.) are forwarded on the home router. `cloudflared` initiates an outbound-only encrypted tunnel to Cloudflare.
+2. **Edge Allowlist (Cloudflare Access):** Cloudflare Zero Trust sits in front of the app domain (e.g., `shop.yourdomain.com`) and requires authentication via one-time email PIN or Google Sign-In, restricted strictly to the two household email addresses.
+3. **Local-Only Binding in Production:** The RPM-Shop server only needs to listen on `127.0.0.1` (or the internal Docker bridge network) for `cloudflared` to proxy to it.
+4. **Offline & Sync Integrity:** In-store dead zones queue check-offs locally in IndexedDB and replay them over HTTPS/WebSockets once connectivity returns.
