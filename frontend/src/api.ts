@@ -1,4 +1,21 @@
-import type { ItemCreate, Recipe, RecipeCreate, ShoppingItem, SyncEvent } from "./types";
+import { enqueueMutation } from "./offline";
+import type {
+  CatalogItem,
+  FavouriteItem,
+  ItemAlias,
+  ItemCreate,
+  Recipe,
+  RecipeCreate,
+  ShoppingItem,
+  SyncEvent,
+  UnitSystem,
+  UnitsMetadata,
+} from "./types";
+
+function isOfflineError(err: unknown): boolean {
+  if (typeof navigator !== "undefined" && !navigator.onLine) return true;
+  return err instanceof TypeError;
+}
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, {
@@ -14,26 +31,129 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return res.json() as Promise<T>;
 }
 
+async function mutateOrQueue<T>(
+  path: string,
+  method: "POST" | "PATCH" | "DELETE",
+  body?: unknown
+): Promise<{ queued: boolean; data?: T }> {
+  const rawBody = body !== undefined ? JSON.stringify(body) : undefined;
+  if (typeof navigator !== "undefined" && !navigator.onLine) {
+    await enqueueMutation({ path, method, body: rawBody });
+    return { queued: true };
+  }
+  try {
+    const data = await request<T>(path, { method, body: rawBody });
+    return { queued: false, data };
+  } catch (err) {
+    if (isOfflineError(err)) {
+      await enqueueMutation({ path, method, body: rawBody });
+      return { queued: true };
+    }
+    throw err;
+  }
+}
+
 export const api = {
+  getUnits: () => request<UnitsMetadata>("/api/units"),
+
   listItems: () => request<ShoppingItem[]>("/api/items"),
   createItem: (body: ItemCreate) =>
-    request<ShoppingItem>("/api/items", { method: "POST", body: JSON.stringify(body) }),
+    mutateOrQueue<ShoppingItem>("/api/items", "POST", body),
   toggleItem: (id: number, checked: boolean) =>
-    request<ShoppingItem>(`/api/items/${id}`, {
-      method: "PATCH",
-      body: JSON.stringify({ checked }),
+    mutateOrQueue<ShoppingItem>(`/api/items/${id}`, "PATCH", { checked }),
+  stepItemQuantity: (id: number, stepDelta: number, unitSystem: UnitSystem) =>
+    mutateOrQueue<ShoppingItem>(`/api/items/${id}`, "PATCH", {
+      step_delta: stepDelta,
+      unit_system: unitSystem,
     }),
-  deleteItem: (id: number) => request<void>(`/api/items/${id}`, { method: "DELETE" }),
-  clearChecked: () => request<{ deleted: number }>("/api/items/checked", { method: "DELETE" }),
+  deleteItem: (id: number) =>
+    mutateOrQueue<void>(`/api/items/${id}`, "DELETE"),
+  deleteItemSource: (itemId: number, sourceId: number) =>
+    mutateOrQueue<{ deleted_item: boolean; item: ShoppingItem | null }>(
+      `/api/items/${itemId}/sources/${sourceId}`,
+      "DELETE"
+    ),
+  clearChecked: () =>
+    mutateOrQueue<{ deleted: number }>("/api/items/checked", "DELETE"),
+
+  listCatalog: () => request<CatalogItem[]>("/api/catalog"),
+  createCatalogItem: (body: {
+    name: string;
+    is_favourite?: boolean;
+    freedom_unit?: string | null;
+    grams_per_cup?: number | null;
+    default_quantity?: number | null;
+    default_unit?: string | null;
+    aliases?: string[];
+  }) =>
+    request<CatalogItem>("/api/catalog", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  updateCatalogItem: (
+    id: number,
+    patch: {
+      is_favourite?: boolean;
+      freedom_unit?: string | null;
+      grams_per_cup?: number | null;
+      default_quantity?: number | null;
+      default_unit?: string | null;
+    }
+  ) =>
+    request<CatalogItem>(`/api/catalog/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify(patch),
+    }),
+  deleteCatalogItem: (id: number) =>
+    request<void>(`/api/catalog/${id}`, { method: "DELETE" }),
+  mergeCatalogItem: (sourceId: number, targetId: number) =>
+    request<CatalogItem>(`/api/catalog/${sourceId}/merge`, {
+      method: "POST",
+      body: JSON.stringify({ target_id: targetId }),
+    }),
+
+  listFavourites: () => request<FavouriteItem[]>("/api/favourites"),
+  createFavourite: (name: string) =>
+    request<FavouriteItem>("/api/favourites", {
+      method: "POST",
+      body: JSON.stringify({ name }),
+    }),
+  deleteFavourite: (id: number) =>
+    request<void>(`/api/favourites/${id}`, { method: "DELETE" }),
+
+  listAliases: () => request<ItemAlias[]>("/api/aliases"),
+  createAlias: (alias: string, canonical: string) =>
+    request<ItemAlias>("/api/aliases", {
+      method: "POST",
+      body: JSON.stringify({ alias, canonical }),
+    }),
+  createAliasesBulk: (canonical: string, aliases: string[]) =>
+    request<ItemAlias[]>("/api/aliases/bulk", {
+      method: "POST",
+      body: JSON.stringify({ canonical, aliases }),
+    }),
+  deleteAlias: (id: number) => request<void>(`/api/aliases/${id}`, { method: "DELETE" }),
 
   listRecipes: () => request<Recipe[]>("/api/recipes"),
   createRecipe: (body: RecipeCreate) =>
     request<Recipe>("/api/recipes", { method: "POST", body: JSON.stringify(body) }),
+  toggleRecipeFavourite: (id: number, isFavourite: boolean) =>
+    request<Recipe>(`/api/recipes/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify({ is_favourite: isFavourite }),
+    }),
   deleteRecipe: (id: number) => request<void>(`/api/recipes/${id}`, { method: "DELETE" }),
-  addRecipeToList: (id: number, servings?: number) =>
+  addRecipeToList: (
+    id: number,
+    options?: { servings?: number; ingredient_ids?: number[] }
+  ) =>
     request<{ added: number }>(`/api/recipes/${id}/add-to-list`, {
       method: "POST",
-      body: JSON.stringify(servings ? { servings } : {}),
+      body: JSON.stringify(options ?? {}),
+    }),
+  removeRecipeFromList: (id: number) =>
+    request<{ removed_items: number; updated_items: number }>(`/api/recipes/${id}/from-list`, {
+      method: "DELETE",
     }),
 };
 

@@ -1,4 +1,4 @@
-# RPM-Shop — Web Architecture
+# RPM-Shoppin' — Web Architecture
 
 ## Project Summary & Goals
 A lightweight, self-hosted, mobile-first Progressive Web App (PWA) built for two household users (Android and iOS) to manage recipes and a shared grocery/shopping list.
@@ -74,6 +74,7 @@ Rorys-Personal-Manager-for-Shopping/
 ├── backend/
 │   ├── main.py               # FastAPI app, REST API, WebSocket broadcast, static file serving
 │   ├── db.py                 # SQLite connection & schema initialization
+│   ├── units.py              # Acceptable units & metric/US conversion matrix
 │   └── requirements.txt      # Python dependencies (fastapi, uvicorn, etc.)
 ├── frontend/
 │   ├── package.json          # React, TypeScript, Tailwind CSS, Vite dependencies
@@ -83,10 +84,10 @@ Rorys-Personal-Manager-for-Shopping/
 │   │   ├── manifest.json     # PWA metadata (app name, icons, standalone display)
 │   │   └── sw.js             # Service worker for caching static app shell assets
 │   └── src/
-│       ├── App.tsx           # Bottom tab bar shell (List / Recipes) & WS sync
+│       ├── App.tsx           # Bottom tab bar shell (List / Recipes / Configure), unit toggle & WS sync
 │       ├── api.ts            # Typed REST & WebSocket client
 │       ├── types.ts          # Shared TypeScript interfaces
-│       └── components/       # ShoppingListView, RecipesView, etc.
+│       └── components/       # ShoppingListView, RecipesView, ConfigureView, UnitSelect
 └── deploy/
     ├── Dockerfile            # ARM64-compatible container definition
     └── compose.yaml          # Optional Docker Compose for app + cloudflared
@@ -121,6 +122,7 @@ Rorys-Personal-Manager-for-Shopping/
 | `instructions` | `TEXT` | Step-by-step cooking instructions (Markdown/plain text). |
 | `source_url` | `TEXT` *(optional)* | Original recipe link if imported/referenced. |
 | `tags` | `TEXT` *(optional)* | Comma-separated tags (e.g., `"Quick,Vegetarian"`). |
+| `is_favourite` | `INTEGER NOT NULL` | `1` = favourited recipe (highlighted & filterable in Recipes view). |
 | `created_at` | `TEXT NOT NULL` | ISO-8601 creation timestamp. |
 | `updated_at` | `TEXT NOT NULL` | ISO-8601 last modification timestamp. |
 
@@ -134,11 +136,50 @@ Rorys-Personal-Manager-for-Shopping/
 | `unit` | `TEXT` *(optional)* | Unit of measure. |
 | `category` | `TEXT` *(optional)* | Default grocery aisle/category. |
 
+### Table: `favourites`
+| Field | Type | Description |
+| :--- | :--- | :--- |
+| `id` | `INTEGER PRIMARY KEY` | Unique favourite ID. |
+| `name` | `TEXT NOT NULL UNIQUE` | Case-insensitive unique favourite item name (seeded once via `app_meta`). |
+| `created_at` | `TEXT NOT NULL` | ISO-8601 creation timestamp. |
+
+### Table: `item_sources`
+| Field | Type | Description |
+| :--- | :--- | :--- |
+| `id` | `INTEGER PRIMARY KEY` | Unique source contribution ID. |
+| `item_id` | `INTEGER NOT NULL` | Foreign key to `items.id` (`ON DELETE CASCADE`). |
+| `source_type` | `TEXT NOT NULL` | `'manual'` or `'recipe'`. |
+| `recipe_id` | `INTEGER` *(nullable)* | Foreign key to `recipes.id` (`ON DELETE CASCADE`). |
+| `source_label` | `TEXT NOT NULL` | Display source (`'Manual'` or the recipe title). |
+| `quantity` | `REAL NOT NULL` | Quantity contributed by this source. |
+| `unit` | `TEXT` *(optional)* | Unit of measure for this source contribution (enables cross-unit merging). |
+
+### Table: `item_aliases`
+| Field | Type | Description |
+| :--- | :--- | :--- |
+| `id` | `INTEGER PRIMARY KEY` | Unique alias rule ID. |
+| `alias` | `TEXT NOT NULL UNIQUE` | Lowercase variant name (e.g., `'onions'`). |
+| `canonical` | `TEXT NOT NULL` | Target merged name (e.g., `'Onion'`). |
+| `created_at` | `TEXT NOT NULL` | ISO-8601 creation timestamp. |
+
+### Table: `catalog_items`
+| Field | Type | Description |
+| :--- | :--- | :--- |
+| `id` | `INTEGER PRIMARY KEY` | Unique catalogue item ID. |
+| `name` | `TEXT NOT NULL UNIQUE` | Canonical item name (auto-populated from list, recipes, and aliases). |
+| `is_favourite` | `INTEGER NOT NULL` | `1` = shown in List Favourites bar & highlighted green in Configure. |
+| `freedom_unit` | `TEXT` *(optional)* | Preferred US/freedoms display unit override (e.g., `'lb'`, `'cup'`). |
+| `grams_per_cup` | `REAL` *(optional)* | Density conversion factor enabling weight ↔ cup conversion in Freedoms mode. |
+| `default_quantity` | `REAL` *(optional)* | Default quantity added when tapped from the List Favourites bar (defaults to `1`). |
+| `default_unit` | `TEXT` *(optional)* | Default unit added when tapped from the List Favourites bar (e.g., `'loaf'`, `'pack'`). |
+| `created_at` | `TEXT NOT NULL` | ISO-8601 creation timestamp. |
+| `updated_at` | `TEXT NOT NULL` | ISO-8601 last modification timestamp. |
+
 ---
 
 ## Security Plan
 
 1. **Closed Home Router:** No ports (`80`, `443`, etc.) are forwarded on the home router. `cloudflared` initiates an outbound-only encrypted tunnel to Cloudflare.
-2. **Edge Allowlist (Cloudflare Access):** Cloudflare Zero Trust sits in front of the app domain (e.g., `shop.yourdomain.com`) and requires authentication via one-time email PIN or Google Sign-In, restricted strictly to the two household email addresses.
-3. **Local-Only Binding in Production:** The RPM-Shop server only needs to listen on `127.0.0.1` (or the internal Docker bridge network) for `cloudflared` to proxy to it.
+2. **Edge Allowlist (Cloudflare Access):** Cloudflare Zero Trust sits in front of the app domain (e.g., `shop.rorymiley.com`) and requires authentication via one-time email PIN or Google Sign-In, restricted strictly to the two household email addresses.
+3. **Local-Only Binding in Production:** The RPM-Shoppin' server only needs to listen on the internal Docker bridge network (or `127.0.0.1`) for `cloudflared` to proxy to it.
 4. **Offline & Sync Integrity:** In-store dead zones queue check-offs locally in IndexedDB and replay them over HTTPS/WebSockets once connectivity returns.
