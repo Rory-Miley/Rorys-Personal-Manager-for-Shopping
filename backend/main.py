@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field
 
 from .db import get_connection, init_db, utc_now_iso
 
-FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend"
+FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend" / "dist"
 
 
 class ConnectionManager:

@@ -1,0 +1,9 @@
+{
+  "name": "RPM-Shop",
+  "short_name": "RPM-Shop",
+  "description": "Household shopping list and recipe manager",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#09090b",
+  "theme_color": "#10b981"
+}

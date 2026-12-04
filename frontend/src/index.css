@@ -1,0 +1,6 @@
+@import "tailwindcss";
+
+/* Respect mobile safe-area insets for bottom navigation */
+.pb-safe {
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+}

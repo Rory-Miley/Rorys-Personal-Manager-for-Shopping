@@ -56,9 +56,9 @@ A lightweight, self-hosted, mobile-first Progressive Web App (PWA) built for two
 
 | Layer | Technology | Role |
 | :--- | :--- | :--- |
-| **Frontend UI** | HTML, CSS, Vanilla JS (ES Modules) | Mobile-first single-page interface with large tap targets for one-handed store use. |
+| **Frontend UI** | React + TypeScript + Tailwind CSS (Vite) | Mobile-first single-page interface with bottom tab bar, auto dark mode, and large tap targets. |
 | **PWA Wrapper** | `manifest.json` + `sw.js` + IndexedDB | Enables "Add to Home Screen", offline asset caching, and offline action queuing. |
-| **Backend & Sync** | Python (FastAPI + Uvicorn) | Serves the static PWA, exposes REST endpoints, and broadcasts live updates via WebSockets. |
+| **Backend & Sync** | Python (FastAPI + Uvicorn) | Serves `frontend/dist`, exposes REST endpoints, and broadcasts live updates via WebSockets. |
 | **Database** | SQLite | Zero-config, single-file local database for shopping items, recipes, and ingredients. |
 | **Edge Proxy & Auth** | Cloudflare Tunnel + Cloudflare Access | Provides valid HTTPS, hides home IP, and enforces 2-user email authentication at the edge. |
 | **Host Environment** | Asahi Linux (`aarch64` / Apple Silicon) | Runs RPM-Shop (via Docker or `systemd`) and `cloudflared` alongside Home Assistant. |
@@ -76,14 +76,17 @@ Rorys-Personal-Manager-for-Shopping/
 │   ├── db.py                 # SQLite connection & schema initialization
 │   └── requirements.txt      # Python dependencies (fastapi, uvicorn, etc.)
 ├── frontend/
-│   ├── index.html            # Main app shell (Shopping List view + Recipes view)
-│   ├── styles.css            # Mobile-first responsive styling and touch-friendly controls
-│   ├── app.js                # State management, API/WebSocket client, offline queue
-│   ├── manifest.json         # PWA metadata (app name, icons, theme color, standalone display)
-│   ├── sw.js                 # Service worker for caching static app shell assets
-│   └── icons/
-│       ├── icon-192.png      # Home screen icon (Android / PWA standard)
-│       └── icon-512.png      # Splash screen / high-res icon
+│   ├── package.json          # React, TypeScript, Tailwind CSS, Vite dependencies
+│   ├── vite.config.ts        # Vite config with /api and /ws dev proxy to :8000
+│   ├── index.html            # Vite entry HTML
+│   ├── public/
+│   │   ├── manifest.json     # PWA metadata (app name, icons, standalone display)
+│   │   └── sw.js             # Service worker for caching static app shell assets
+│   └── src/
+│       ├── App.tsx           # Bottom tab bar shell (List / Recipes) & WS sync
+│       ├── api.ts            # Typed REST & WebSocket client
+│       ├── types.ts          # Shared TypeScript interfaces
+│       └── components/       # ShoppingListView, RecipesView, etc.
 └── deploy/
     ├── Dockerfile            # ARM64-compatible container definition
     └── compose.yaml          # Optional Docker Compose for app + cloudflared

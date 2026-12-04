@@ -28,9 +28,9 @@ Before finishing any work session:
 ## Last Session Summary
 * **Date:** 2026-12-04
 * **Work Done:**
-  * Defined the self-hosted web architecture (Asahi Linux `arm64`, Cloudflare Tunnel + Cloudflare Access, FastAPI + SQLite + WebSockets) in `shopping_list_app_architecture.md`.
-  * Separated and refined the planned feature roadmap in `README.md`.
-  * Scaffolded the Python FastAPI + SQLite backend (`backend/db.py`, `backend/main.py`, `backend/requirements.txt`, `backend/__init__.py`) and verified syntax and DB schema initialization.
-  * Selected **React + TypeScript + Tailwind CSS + Vite** (with bottom tab bar and auto dark mode) for the upcoming frontend.
-  * Created `AGENT.md`, `GEMINI.md`, and `CHANGELOG.md`, and kept the existing GNU GPLv3 `LICENSE`.
-* **Next Up:** Update `shopping_list_app_architecture.md` and `backend/main.py` for Vite (`frontend/dist`), then scaffold the React + TypeScript + Tailwind + Vite frontend.
+  * Finalized the Python (FastAPI + SQLite) backend and Docker deployment plan for Asahi Linux (`arm64`).
+  * Added `.gitignore` and `.env.example`.
+  * Updated `shopping_list_app_architecture.md` and `backend/main.py` to serve the Vite production build (`frontend/dist`).
+  * Scaffolded the **React + TypeScript + Tailwind CSS + Vite** PWA frontend (`frontend/`) with a mobile bottom tab bar (`List` / `Recipes`), auto dark mode, WebSocket live sync, and service worker shell.
+  * Verified `tsc -b && vite build` and `python3 -m py_compile` both pass.
+* **Next Up:** Test running FastAPI + Vite locally on Mac, then add `deploy/Dockerfile` and `deploy/compose.yaml` for Asahi Linux + `cloudflared`.
