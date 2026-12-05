@@ -30,4 +30,5 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Refined [README.md](README.md) to separate out planned features across Core Shopping List, Recipe Book & List Integration, and Quality of Life.
 
 ### Fixed
+- Added `crossorigin="use-credentials"` to the `<link rel="manifest">` tag in [frontend/index.html](frontend/index.html), explicit `id`/`scope` and split `any`/`maskable` icon entries in [manifest.json](frontend/public/manifest.json), and redirect-safe caching in [sw.js](frontend/public/sw.js) (`rpm-shoppin-v4`) so Android Chrome installs the PWA cleanly behind Cloudflare Access.
 - Disabled FastAPI native telemetry middleware when supported to prevent an upstream OpenTelemetry get_logger() TypeError.

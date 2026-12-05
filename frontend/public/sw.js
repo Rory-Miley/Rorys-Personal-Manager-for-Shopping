@@ -1,4 +1,4 @@
-const CACHE_NAME = "rpm-shoppin-v3";
+const CACHE_NAME = "rpm-shoppin-v4";
 const APP_SHELL = [
   "/",
   "/manifest.json",
@@ -33,7 +33,7 @@ self.addEventListener("fetch", (event) => {
   event.respondWith(
     fetch(event.request)
       .then((res) => {
-        if (res.ok && url.origin === self.location.origin) {
+        if (res.ok && !res.redirected && url.origin === self.location.origin) {
           const copy = res.clone();
           caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
         }

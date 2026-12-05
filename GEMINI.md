@@ -31,7 +31,7 @@ Before finishing any work session:
 * **Work Done:**
   * Built full **RPM-Shoppin'** features: unified **⚙️ Configure** catalogue (103 seeded common ingredients + household/kitchen utilities), Favourites with default qty/unit (`Bread → 1 loaf`, `Wheat wraps → 1 pack`), alias management & item merging, and live List autocomplete.
   * Added metric / Freedoms (`Normal (metric)` / `Shit units (freedoms)`) unit conversion matrix (`backend/units.py`, `clove`, `grams_per_cup`, Freedoms preferred units), cross-unit merging with removable source pills, recipe favouriting/search/filter, and selective Add-to-List modal with serving scaling.
-  * Implemented **Offline Dead-Zone Mode** (`frontend/src/offline.ts` IndexedDB snapshots + offline mutation queue + `sw.js` v3 shell fallback).
-  * Renamed the app to **RPM-Shoppin'**, generated PWA/browser icons (`192×192`, `512×512`, `180×180`, `32×32`) from `image/Image.jpg`, added ARM64 Docker deployment files (`.dockerignore`, `deploy/Dockerfile`, `deploy/compose.yaml`, `TUNNEL_TOKEN` in `.env.example`), and synced `README.md`, `CHANGELOG.md`, and `shopping_list_app_architecture.md`.
-  * Verified `python3 -m py_compile` and `npm run build --prefix frontend` (`tsc -b && vite build`) pass and tested live on phone over LAN.
-* **Next Up:** Clone the repo on the Asahi Linux server, configure `TUNNEL_TOKEN` and Cloudflare Zero Trust / Access for `shop.rorymiley.com`, and start `docker compose -f deploy/compose.yaml up -d --build`.
+  * Implemented **Offline Dead-Zone Mode** (`frontend/src/offline.ts` IndexedDB snapshots + offline mutation queue + `sw.js` shell fallback).
+  * Renamed the app to **RPM-Shoppin'**, generated PWA/browser icons (`192×192`, `512×512`, `180×180`, `32×32`) from `image/Image.jpg`, and deployed the ARM64 Docker stack (`deploy/Dockerfile`, `deploy/compose.yaml`) on Asahi Linux behind Cloudflare Tunnel + Access at `https://shop.rorymiley.com`.
+  * Fixed Android Chrome PWA installation behind Cloudflare Access (`crossorigin="use-credentials"` on the manifest link, explicit `id`/`scope` and split `any`/`maskable` icons in `manifest.json`, and redirect-safe `sw.js` `v4` caching).
+* **Next Up:** Pull and rebuild on the Asahi Linux server (`git pull && docker compose -f deploy/compose.yaml up -d --build`) and verify Android Chrome full PWA installation on `https://shop.rorymiley.com`.
