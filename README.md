@@ -30,7 +30,7 @@ See [shopping_list_app_architecture.md](shopping_list_app_architecture.md) for t
 ### 5. Mobile-First PWA Shell & Offline Dead-Zone Mode
 * **3-Tab Bottom Navigation:** One-handed `List` / `Recipes` / `Configure` bar with system-aware auto dark mode, PWA manifest, and Home Screen icons (`192×192`, `512×512`, `180×180`, `32×32`).
 * **Offline-First Store Mode:** IndexedDB cached snapshots (`items`, `recipes`, `catalog`, `units`), optimistic offline list mutations (add, check/uncheck, step quantity, delete), and automatic queue replay upon reconnecting, paired with service worker (`sw.js`) app-shell caching.
-* **ARM64 Docker & Cloudflare Tunnel/Access Deployment:** Containerised FastAPI + Vite stack ([deploy/Dockerfile](deploy/Dockerfile), [deploy/compose.yaml](deploy/compose.yaml)) running on Asahi Linux at `https://shop.rorymiley.com` behind Cloudflare Tunnel and One-time PIN Cloudflare Access, with credential-aware PWA manifest loading.
+* **ARM64 Docker & Cloudflare Tunnel/Access Deployment:** Containerised FastAPI + Vite stack ([deploy/Dockerfile](deploy/Dockerfile), [deploy/compose.yaml](deploy/compose.yaml)) running on Asahi Linux behind Cloudflare Tunnel and One-time PIN Cloudflare Access, with credential-aware PWA manifest loading.
 
 ---
 
