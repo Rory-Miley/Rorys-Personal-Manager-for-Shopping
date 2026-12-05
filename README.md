@@ -30,6 +30,7 @@ See [shopping_list_app_architecture.md](shopping_list_app_architecture.md) for t
 ### 5. Mobile-First PWA Shell & Offline Dead-Zone Mode
 * **3-Tab Bottom Navigation:** One-handed `List` / `Recipes` / `Configure` bar with system-aware auto dark mode, PWA manifest, and Home Screen icons (`192×192`, `512×512`, `180×180`, `32×32`).
 * **Offline-First Store Mode:** IndexedDB cached snapshots (`items`, `recipes`, `catalog`, `units`), optimistic offline list mutations (add, check/uncheck, step quantity, delete), and automatic queue replay upon reconnecting, paired with service worker (`sw.js`) app-shell caching.
+* **ARM64 Docker & Cloudflare Tunnel/Access Deployment:** Containerised FastAPI + Vite stack ([deploy/Dockerfile](deploy/Dockerfile), [deploy/compose.yaml](deploy/compose.yaml)) running on Asahi Linux at `https://shop.rorymiley.com` behind Cloudflare Tunnel and One-time PIN Cloudflare Access, with credential-aware PWA manifest loading.
 
 ---
 
@@ -41,4 +42,3 @@ See [shopping_list_app_architecture.md](shopping_list_app_architecture.md) for t
 * **Multiple Lists / Store Tabs:** Separate lists for different stores (e.g., Grocery, Costco, Hardware).
 * **Weekly Meal Planner:** Assign recipes to days of the week and generate the week's shopping list in one go.
 * **Screen Wake Lock:** Optional "Keep screen awake" toggle while shopping or cooking *(auto dark mode is complete)*.
-* **Server Launch:** Configure Cloudflare Tunnel/Access for `shop.rorymiley.com` and start `deploy/compose.yaml` on Asahi Linux *(PWA icons, Dockerfile, and Compose config are complete)*.
