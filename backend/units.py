@@ -3,6 +3,7 @@
 from typing import Any, Optional
 
 US_CUP_ML = 236.5882365
+DEFAULT_RECIPE_SERVINGS = 2
 
 MASS_TO_GRAMS: dict[str, float] = {
     "g": 1.0,
@@ -245,6 +246,57 @@ def step_increment_for_unit(unit: Optional[str]) -> tuple[float, float]:
     if u in ("kg", "L", "lb", "cup"):
         return (0.5, 0.5)
     return (1.0, 1.0)
+
+
+def scale_ingredient_quantity(
+    quantity: Optional[float],
+    unit: Optional[str],
+    source_servings: int,
+    target_servings: int = DEFAULT_RECIPE_SERVINGS,
+) -> tuple[Optional[float], Optional[str]]:
+    """Deterministically scale an ingredient quantity and tidy metric boundaries."""
+    clean_unit = normalise_unit(unit)
+    if quantity is None or source_servings <= 0 or target_servings <= 0:
+        return (quantity, clean_unit)
+
+    raw_scaled = float(quantity) * (target_servings / source_servings)
+    if clean_unit == "kg" and raw_scaled < 1.0:
+        grams = raw_scaled * 1000.0
+        decimals = 0 if grams >= 10.0 else 1
+        return (_clean_round(grams, decimals), "g")
+    if clean_unit == "g" and raw_scaled >= 1000.0:
+        return (_clean_round(raw_scaled / 1000.0, 2), "kg")
+    if clean_unit == "g":
+        decimals = 0 if raw_scaled >= 10.0 else 1
+        return (_clean_round(raw_scaled, decimals), "g")
+    if clean_unit == "L" and raw_scaled < 1.0:
+        ml = raw_scaled * 1000.0
+        decimals = 0 if ml >= 10.0 else 1
+        return (_clean_round(ml, decimals), "ml")
+    if clean_unit == "ml" and raw_scaled >= 1000.0:
+        return (_clean_round(raw_scaled / 1000.0, 2), "L")
+    if clean_unit == "ml":
+        decimals = 0 if raw_scaled >= 10.0 else 1
+        return (_clean_round(raw_scaled, decimals), "ml")
+    return (_clean_round(raw_scaled, 2), clean_unit)
+
+
+def scale_recipe_ingredients(
+    ingredients: list[dict[str, Any]],
+    source_servings: int,
+    target_servings: int = DEFAULT_RECIPE_SERVINGS,
+) -> list[dict[str, Any]]:
+    """Return a copy of ingredient dicts scaled from source_servings to target_servings."""
+    scaled_items: list[dict[str, Any]] = []
+    for ing in ingredients:
+        qty, unit = scale_ingredient_quantity(
+            ing.get("quantity"),
+            ing.get("unit"),
+            source_servings,
+            target_servings,
+        )
+        scaled_items.append({**ing, "quantity": qty, "unit": unit})
+    return scaled_items
 
 
 def get_units_metadata() -> dict[str, Any]:

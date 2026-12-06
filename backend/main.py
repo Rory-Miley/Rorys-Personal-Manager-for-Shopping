@@ -174,6 +174,14 @@ class CatalogMergeRequest(BaseModel):
 # --- Helpers ---
 
 
+def _clean_optional_text(value: Optional[str]) -> Optional[str]:
+    """Trim optional text fields and convert blank strings to None."""
+    if value is None:
+        return None
+    cleaned = value.strip()
+    return cleaned or None
+
+
 def _norm_unit(unit: Optional[str]) -> str:
     """Normalise an item unit for case-insensitive matching."""
     return (unit or "").strip().lower()
@@ -1273,6 +1281,10 @@ def get_recipe(recipe_id: int) -> dict[str, Any]:
 @app.post("/api/recipes", status_code=201)
 async def create_recipe(body: RecipeCreate) -> dict[str, Any]:
     """Create a new recipe with ingredients."""
+    clean_title = body.title.strip()
+    if not clean_title:
+        raise HTTPException(status_code=400, detail="Recipe title cannot be empty")
+
     now = utc_now_iso()
     with get_connection() as conn:
         cursor = conn.execute(
@@ -1281,13 +1293,13 @@ async def create_recipe(body: RecipeCreate) -> dict[str, Any]:
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
-                body.title.strip(),
+                clean_title,
                 body.servings,
-                body.prep_time,
-                body.cook_time,
+                _clean_optional_text(body.prep_time),
+                _clean_optional_text(body.cook_time),
                 body.instructions,
-                body.source_url,
-                body.tags,
+                _clean_optional_text(body.source_url),
+                _clean_optional_text(body.tags),
                 1 if body.is_favourite else 0,
                 now,
                 now,
@@ -1312,19 +1324,39 @@ async def update_recipe(recipe_id: int, body: RecipeUpdate) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail="No fields provided to update")
 
     if "title" in updates and updates["title"] is not None:
-        updates["title"] = updates["title"].strip()
+        clean_title = updates["title"].strip()
+        if not clean_title:
+            raise HTTPException(status_code=400, detail="Recipe title cannot be empty")
+        updates["title"] = clean_title
+    for field in ("prep_time", "cook_time", "source_url", "tags"):
+        if field in updates:
+            updates[field] = _clean_optional_text(updates[field])
     if "is_favourite" in updates and updates["is_favourite"] is not None:
         updates["is_favourite"] = 1 if updates["is_favourite"] else 0
 
+    updated_item_sources = False
     with get_connection() as conn:
         exists = conn.execute("SELECT 1 FROM recipes WHERE id = ?", (recipe_id,)).fetchone()
         if exists is None:
             raise HTTPException(status_code=404, detail="Recipe not found")
 
-        updates["updated_at"] = utc_now_iso()
-        set_clause = ", ".join(f"{col} = ?" for col in updates)
-        values = list(updates.values()) + [recipe_id]
-        conn.execute(f"UPDATE recipes SET {set_clause} WHERE id = ?", values)
+        if updates:
+            updates["updated_at"] = utc_now_iso()
+            set_clause = ", ".join(f"{col} = ?" for col in updates)
+            values = list(updates.values()) + [recipe_id]
+            conn.execute(f"UPDATE recipes SET {set_clause} WHERE id = ?", values)
+        else:
+            conn.execute(
+                "UPDATE recipes SET updated_at = ? WHERE id = ?",
+                (utc_now_iso(), recipe_id),
+            )
+
+        if "title" in updates and updates["title"] is not None:
+            src_cursor = conn.execute(
+                "UPDATE item_sources SET source_label = ? WHERE recipe_id = ?",
+                (updates["title"], recipe_id),
+            )
+            updated_item_sources = src_cursor.rowcount > 0
 
         if ingredients is not None:
             conn.execute("DELETE FROM recipe_ingredients WHERE recipe_id = ?", (recipe_id,))
@@ -1336,6 +1368,8 @@ async def update_recipe(recipe_id: int, body: RecipeUpdate) -> dict[str, Any]:
 
     await manager.broadcast("recipes_updated")
     await manager.broadcast("catalog_updated")
+    if updated_item_sources:
+        await manager.broadcast("items_updated")
     return recipe
 
 

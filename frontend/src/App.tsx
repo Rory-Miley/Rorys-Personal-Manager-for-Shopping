@@ -9,6 +9,7 @@ import {
   loadSnapshot,
   saveSnapshot,
 } from "./offline";
+import { APP_VERSION } from "./version";
 import type {
   CatalogItem,
   FavouriteItem,
@@ -204,13 +205,18 @@ export default function App() {
 
   return (
     <div className="mx-auto flex min-h-dvh max-w-lg flex-col">
-      <header className="sticky top-0 z-10 flex items-center justify-between gap-2 border-b border-zinc-200 bg-white/85 px-4 py-3 backdrop-blur dark:border-zinc-800 dark:bg-zinc-950/85">
-        <h1 className="shrink-0 text-lg font-bold tracking-tight">RPM-Shoppin&apos;</h1>
+      <header className="sticky top-0 z-10 flex items-center justify-between gap-1.5 border-b border-zinc-200 bg-white/85 px-3 py-3 backdrop-blur dark:border-zinc-800 dark:bg-zinc-950/85 sm:gap-2 sm:px-4">
+        <div className="flex shrink-0 items-center gap-1.5">
+          <h1 className="text-base font-bold tracking-tight sm:text-lg">RPM-Shoppin&apos;</h1>
+          <span className="rounded-full bg-zinc-200/80 px-1.5 py-0.5 text-[10px] font-medium leading-none text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400">
+            v{APP_VERSION}
+          </span>
+        </div>
         <select
           value={unitSystem}
           onChange={(e) => handleUnitSystemChange(e.target.value as UnitSystem)}
           aria-label="Unit system"
-          className="rounded-xl bg-zinc-100 px-2.5 py-1 text-xs font-medium text-zinc-700 ring-1 ring-zinc-200 outline-none focus:ring-2 focus:ring-emerald-500 dark:bg-zinc-900 dark:text-zinc-200 dark:ring-zinc-700"
+          className="min-w-0 max-w-[140px] truncate rounded-xl bg-zinc-100 px-2 py-1 text-xs font-medium text-zinc-700 ring-1 ring-zinc-200 outline-none focus:ring-2 focus:ring-emerald-500 dark:bg-zinc-900 dark:text-zinc-200 dark:ring-zinc-700 sm:max-w-none sm:px-2.5"
         >
           <option value="metric">Normal (metric)</option>
           <option value="freedoms">Shit units (freedoms)</option>

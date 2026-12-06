@@ -4,7 +4,18 @@ All notable changes to **RPM-Shoppin'** will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased]
+## [1.1] - 2026-12-06
+
+### Added
+- Added Phase 1.5 `Serves` per-person recipe scaling infrastructure: defaulted new and seeded recipes to `Serves 2`, added a live `Serves` scaling dropdown when reading recipes (carried into `+ To List`), added explicit `Scale ingredients` / `Label only` / `Normalise to Serves 2` controls in the recipe editor ([RecipesView.tsx](frontend/src/components/RecipesView.tsx)), and added deterministic backend scaling helpers (`DEFAULT_RECIPE_SERVINGS = 2`, `scale_ingredient_quantity`, `scale_recipe_ingredients`) in [backend/units.py](backend/units.py) for upcoming Phase 2 AI imports.
+- Added a subtle grey `v1.1` version pill next to `RPM-Shoppin'` in the app header ([version.ts](frontend/src/version.ts), [App.tsx](frontend/src/App.tsx)), bumped `frontend/package.json` to `1.1.0`, bumped `sw.js` cache to `rpm-shoppin-v5`, and tagged the live `V1.0` milestone in git.
+- Added full recipe editing (`PATCH /api/recipes/{id}` UI) and metadata fields (`prep_time`, `cook_time`, `tags`, and clickable `source_url` links) in [RecipesView.tsx](frontend/src/components/RecipesView.tsx), [api.ts](frontend/src/api.ts), and [types.ts](frontend/src/types.ts).
+- Updated [README.md](README.md) with the restructured feature roadmap (including `v1.2` AI Recipe Import and planned DB backup/migration tooling), added versioning/release-prompt and production DB-safety/migration warning rules to [GEMINI.md](GEMINI.md), and tagged the `V1.1` release.
+
+### Changed
+- Normalised blank optional recipe metadata fields to `NULL`, validated non-empty recipe titles, and synced renamed recipe titles to active shopping list `item_sources.source_label` rows in [backend/main.py](backend/main.py).
+
+## [1.0] - 2026-12-04
 
 ### Added
 - Generated and wired RPM-Shoppin' PWA and browser icons (`192×192`, `512×512`, `180×180` Apple touch icon, `32×32` favicon) into `manifest.json`, `index.html`, and `sw.js`, and simplified `TUNNEL_TOKEN` loading in `.env.example` / `deploy/compose.yaml`.

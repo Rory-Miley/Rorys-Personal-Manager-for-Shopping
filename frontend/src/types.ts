@@ -111,8 +111,26 @@ export interface RecipeCreate {
   prep_time?: string | null;
   cook_time?: string | null;
   instructions: string;
+  source_url?: string | null;
   tags?: string | null;
   ingredients: Array<{
+    name: string;
+    quantity?: number | null;
+    unit?: string | null;
+    category?: string | null;
+  }>;
+}
+
+export interface RecipeUpdate {
+  title?: string;
+  servings?: number;
+  prep_time?: string | null;
+  cook_time?: string | null;
+  instructions?: string;
+  source_url?: string | null;
+  tags?: string | null;
+  is_favourite?: boolean;
+  ingredients?: Array<{
     name: string;
     quantity?: number | null;
     unit?: string | null;

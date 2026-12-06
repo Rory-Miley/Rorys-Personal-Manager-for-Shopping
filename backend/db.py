@@ -26,23 +26,23 @@ DEFAULT_ALIASES = (
 DEFAULT_RECIPES = (
     {
         "title": "Pesto Pasta",
-        "servings": 1,
+        "servings": 2,
         "instructions": "- Boil pasta\n- Add pesto",
         "ingredients": [
-            ("Pasta", 100.0, "g", None),
-            ("Pesto", 0.5, "jar", None),
+            ("Pasta", 200.0, "g", None),
+            ("Pesto", 1.0, "jar", None),
         ],
     },
     {
         "title": "Porridge",
-        "servings": 1,
+        "servings": 2,
         "instructions": (
             "- Combine oats (100g / 1 cup per person) with milk or water in a saucepan\n"
             "- Simmer over low heat for 5 minutes, stirring occasionally\n"
             "- Serve warm with your favourite toppings"
         ),
         "ingredients": [
-            ("Oats", 100.0, "g", None),
+            ("Oats", 200.0, "g", None),
         ],
     },
 )

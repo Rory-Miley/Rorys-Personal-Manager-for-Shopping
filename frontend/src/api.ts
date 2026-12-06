@@ -6,6 +6,7 @@ import type {
   ItemCreate,
   Recipe,
   RecipeCreate,
+  RecipeUpdate,
   ShoppingItem,
   SyncEvent,
   UnitSystem,
@@ -137,6 +138,11 @@ export const api = {
   listRecipes: () => request<Recipe[]>("/api/recipes"),
   createRecipe: (body: RecipeCreate) =>
     request<Recipe>("/api/recipes", { method: "POST", body: JSON.stringify(body) }),
+  updateRecipe: (id: number, body: RecipeUpdate) =>
+    request<Recipe>(`/api/recipes/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    }),
   toggleRecipeFavourite: (id: number, isFavourite: boolean) =>
     request<Recipe>(`/api/recipes/${id}`, {
       method: "PATCH",

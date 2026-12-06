@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent } from "react";
+import { useMemo, useRef, useState, type FormEvent } from "react";
 import { api } from "../api";
 import type { Recipe, UnitSystem, UnitsMetadata } from "../types";
 import { UnitSelect } from "./UnitSelect";
@@ -19,10 +19,89 @@ interface Props {
   onRemoveFromList?: (id: number) => Promise<void>;
 }
 
+const DEFAULT_PP = 2;
+const PP_PRESETS = [1, 2, 3, 4, 6, 8];
+
 const emptyIngredient = (): IngredientDraft => ({ quantity: "1", unit: "", name: "" });
 
 function formatQty(qty: number): string {
   return Number.isInteger(qty) ? String(qty) : String(Number(qty.toFixed(2)));
+}
+
+function scaleQuantityAndUnit(
+  quantity: number,
+  unit: string | null,
+  scale: number
+): { quantity: number; unit: string | null } {
+  const raw = quantity * scale;
+  const roundMetric = (val: number) =>
+    val >= 10 ? Math.round(val) : Number(val.toFixed(1));
+
+  if (unit === "kg" && raw < 1) {
+    return { quantity: roundMetric(raw * 1000), unit: "g" };
+  }
+  if (unit === "g" && raw >= 1000) {
+    return { quantity: Number((raw / 1000).toFixed(2)), unit: "kg" };
+  }
+  if (unit === "g") {
+    return { quantity: roundMetric(raw), unit: "g" };
+  }
+  if (unit === "L" && raw < 1) {
+    return { quantity: roundMetric(raw * 1000), unit: "ml" };
+  }
+  if (unit === "ml" && raw >= 1000) {
+    return { quantity: Number((raw / 1000).toFixed(2)), unit: "L" };
+  }
+  if (unit === "ml") {
+    return { quantity: roundMetric(raw), unit: "ml" };
+  }
+  return { quantity: Number(raw.toFixed(2)), unit };
+}
+
+function buildPPOptions(baseServings: number): number[] {
+  const set = new Set([...PP_PRESETS, Math.max(1, baseServings)]);
+  return Array.from(set).sort((a, b) => a - b);
+}
+
+function parseTags(tags: string | null): string[] {
+  if (!tags) return [];
+  return tags
+    .split(",")
+    .map((t) => t.trim())
+    .filter(Boolean);
+}
+
+function normaliseTags(raw: string): string | null {
+  const parts = parseTags(raw);
+  return parts.length > 0 ? parts.join(", ") : null;
+}
+
+function safeExternalHref(raw: string | null): { href: string; label: string } | null {
+  const trimmed = (raw ?? "").trim();
+  if (!trimmed) return null;
+
+  let candidate = trimmed;
+  if (!/^https?:\/\//i.test(candidate)) {
+    const looksLikeBareHost =
+      !/\s/.test(candidate) &&
+      candidate.includes(".") &&
+      !/^[^/]+:/.test(candidate);
+    if (!looksLikeBareHost) return null;
+    candidate = `https://${candidate}`;
+  }
+
+  try {
+    const parsed = new URL(candidate);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      return null;
+    }
+    return {
+      href: parsed.toString(),
+      label: parsed.hostname.replace(/^www\./, ""),
+    };
+  } catch {
+    return null;
+  }
 }
 
 export function RecipesView({
@@ -35,18 +114,27 @@ export function RecipesView({
   onRemoveFromList,
 }: Props) {
   const [showForm, setShowForm] = useState(false);
+  const [editingRecipeId, setEditingRecipeId] = useState<number | null>(null);
   const [showSearch, setShowSearch] = useState(false);
   const [search, setSearch] = useState("");
   const [favouritesOnly, setFavouritesOnly] = useState(false);
   const [title, setTitle] = useState("");
-  const [servings, setServings] = useState("1");
+  const [servings, setServings] = useState(String(DEFAULT_PP));
+  const [ingredientsBaseServings, setIngredientsBaseServings] = useState(DEFAULT_PP);
+  const [prepTime, setPrepTime] = useState("");
+  const [cookTime, setCookTime] = useState("");
+  const [tags, setTags] = useState("");
+  const [sourceUrl, setSourceUrl] = useState("");
   const [ingredients, setIngredients] = useState<IngredientDraft[]>([emptyIngredient()]);
   const [instructions, setInstructions] = useState("");
+  const [savingForm, setSavingForm] = useState(false);
   const [expandedId, setExpandedId] = useState<number | null>(null);
+  const [viewServingsByRecipe, setViewServingsByRecipe] = useState<Record<number, number>>({});
   const [modalRecipe, setModalRecipe] = useState<Recipe | null>(null);
-  const [modalServings, setModalServings] = useState(1);
+  const [modalServings, setModalServings] = useState(DEFAULT_PP);
   const [selectedIngredientIds, setSelectedIngredientIds] = useState<Set<number>>(new Set());
   const [submittingModal, setSubmittingModal] = useState(false);
+  const formRef = useRef<HTMLFormElement | null>(null);
 
   const filteredRecipes = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -67,9 +155,88 @@ export function RecipesView({
     );
   };
 
-  const handleCreate = async (e: FormEvent) => {
+  const resetForm = () => {
+    setTitle("");
+    setServings(String(DEFAULT_PP));
+    setIngredientsBaseServings(DEFAULT_PP);
+    setPrepTime("");
+    setCookTime("");
+    setTags("");
+    setSourceUrl("");
+    setIngredients([emptyIngredient()]);
+    setInstructions("");
+    setEditingRecipeId(null);
+    setShowForm(false);
+  };
+
+  const openNewForm = () => {
+    if (showForm && editingRecipeId === null) {
+      resetForm();
+      return;
+    }
+    setTitle("");
+    setServings(String(DEFAULT_PP));
+    setIngredientsBaseServings(DEFAULT_PP);
+    setPrepTime("");
+    setCookTime("");
+    setTags("");
+    setSourceUrl("");
+    setIngredients([emptyIngredient()]);
+    setInstructions("");
+    setEditingRecipeId(null);
+    setShowForm(true);
+  };
+
+  const openEditForm = (recipe: Recipe) => {
+    const baseServings = Math.max(1, recipe.servings);
+    setEditingRecipeId(recipe.id);
+    setTitle(recipe.title);
+    setServings(String(baseServings));
+    setIngredientsBaseServings(baseServings);
+    setPrepTime(recipe.prep_time ?? "");
+    setCookTime(recipe.cook_time ?? "");
+    setTags(recipe.tags ?? "");
+    setSourceUrl(recipe.source_url ?? "");
+    setInstructions(recipe.instructions ?? "");
+    setIngredients(
+      recipe.ingredients.length > 0
+        ? recipe.ingredients.map((ing) => ({
+            quantity: ing.quantity != null ? String(ing.quantity) : "1",
+            unit: ing.unit ?? "",
+            name: ing.name,
+          }))
+        : [emptyIngredient()]
+    );
+    setShowForm(true);
+    requestAnimationFrame(() => {
+      formRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    });
+  };
+
+  const scaleFormIngredientsTo = (targetPP: number) => {
+    const safeTarget = Math.max(1, targetPP);
+    const scale = safeTarget / Math.max(1, ingredientsBaseServings);
+    setIngredients((prev) =>
+      prev.map((row) => {
+        const qty = Number(row.quantity);
+        if (!row.quantity.trim() || Number.isNaN(qty) || qty <= 0) {
+          return row;
+        }
+        const scaled = scaleQuantityAndUnit(qty, row.unit || null, scale);
+        return {
+          ...row,
+          quantity: formatQty(scaled.quantity),
+          unit: scaled.unit ?? "",
+        };
+      })
+    );
+    setServings(String(safeTarget));
+    setIngredientsBaseServings(safeTarget);
+  };
+
+  const handleSave = async (e: FormEvent) => {
     e.preventDefault();
-    if (!title.trim()) return;
+    if (!title.trim() || savingForm) return;
 
     const parsedIngredients = ingredients
       .map((row) => ({
@@ -83,24 +250,35 @@ export function RecipesView({
         quantity: !Number.isNaN(row.quantity) && row.quantity > 0 ? row.quantity : 1,
       }));
 
-    await api.createRecipe({
+    const payload = {
       title: title.trim(),
-      servings: Math.max(1, Number(servings) || 1),
+      servings: Math.max(1, Number(servings) || DEFAULT_PP),
+      prep_time: prepTime.trim() || null,
+      cook_time: cookTime.trim() || null,
+      tags: normaliseTags(tags),
+      source_url: sourceUrl.trim() || null,
       instructions: instructions.trim(),
       ingredients: parsedIngredients,
-    });
+    };
 
-    setTitle("");
-    setServings("1");
-    setIngredients([emptyIngredient()]);
-    setInstructions("");
-    setShowForm(false);
-    await onRefresh();
+    setSavingForm(true);
+    try {
+      if (editingRecipeId !== null) {
+        await api.updateRecipe(editingRecipeId, payload);
+        setExpandedId(editingRecipeId);
+      } else {
+        await api.createRecipe(payload);
+      }
+      resetForm();
+      await onRefresh();
+    } finally {
+      setSavingForm(false);
+    }
   };
 
   const handleAddToList = (recipe: Recipe) => {
     setModalRecipe(recipe);
-    setModalServings(Math.max(1, recipe.servings));
+    setModalServings(viewServingsByRecipe[recipe.id] ?? DEFAULT_PP);
     setSelectedIngredientIds(new Set(recipe.ingredients.map((i) => i.id)));
   };
 
@@ -174,10 +352,10 @@ export function RecipesView({
           </button>
           <button
             type="button"
-            onClick={() => setShowForm((v) => !v)}
+            onClick={openNewForm}
             className="rounded-xl bg-emerald-600 px-3.5 py-2 text-sm font-medium text-white active:scale-95"
           >
-            {showForm ? "Cancel" : "+ New"}
+            {showForm && editingRecipeId === null ? "Cancel" : "+ New"}
           </button>
         </div>
       </div>
@@ -197,9 +375,23 @@ export function RecipesView({
 
       {showForm && (
         <form
-          onSubmit={handleCreate}
+          ref={formRef}
+          onSubmit={handleSave}
           className="space-y-3 rounded-2xl bg-white p-4 shadow-sm ring-1 ring-zinc-200 dark:bg-zinc-900 dark:ring-zinc-800"
         >
+          <div className="flex items-center justify-between">
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+              {editingRecipeId !== null ? "Edit Recipe" : "New Recipe"}
+            </h3>
+            <button
+              type="button"
+              onClick={resetForm}
+              className="text-xs font-medium text-zinc-500 hover:text-zinc-800 dark:text-zinc-400 dark:hover:text-zinc-200"
+            >
+              Cancel
+            </button>
+          </div>
+
           <div className="flex gap-2">
             <input
               type="text"
@@ -208,15 +400,102 @@ export function RecipesView({
               placeholder="Recipe title..."
               className="min-w-0 flex-1 rounded-xl bg-zinc-100 px-3 py-2 text-base outline-none focus:ring-2 focus:ring-emerald-500 dark:bg-zinc-800"
             />
+            <label className="flex shrink-0 items-center gap-1.5 rounded-xl bg-zinc-100 px-2.5 py-2 text-xs font-semibold text-zinc-500 focus-within:ring-2 focus-within:ring-emerald-500 dark:bg-zinc-800 dark:text-zinc-400">
+              <span>Serves</span>
+              <input
+                type="number"
+                min={1}
+                value={servings}
+                onChange={(e) => setServings(e.target.value)}
+                aria-label="Serves (people)"
+                className="w-10 bg-transparent text-center text-sm font-semibold text-zinc-900 outline-none dark:text-zinc-100"
+              />
+            </label>
+          </div>
+
+          {(() => {
+            const currentPP = Math.max(1, Number(servings) || DEFAULT_PP);
+            if (currentPP !== ingredientsBaseServings) {
+              return (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-zinc-100 px-3 py-2 text-xs dark:bg-zinc-800">
+                  <span className="text-zinc-600 dark:text-zinc-300">
+                    Ingredients are currently set for Serves {ingredientsBaseServings}.
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => scaleFormIngredientsTo(currentPP)}
+                      className="rounded-lg bg-emerald-600 px-2.5 py-1 font-semibold text-white active:scale-95"
+                    >
+                      Scale ingredients (Serves {ingredientsBaseServings} → {currentPP})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setIngredientsBaseServings(currentPP)}
+                      className="rounded-lg bg-white px-2 py-1 font-medium text-zinc-700 ring-1 ring-zinc-200 active:scale-95 dark:bg-zinc-700 dark:text-zinc-200 dark:ring-zinc-600"
+                    >
+                      Label only
+                    </button>
+                  </div>
+                </div>
+              );
+            }
+            if (currentPP !== DEFAULT_PP) {
+              return (
+                <div className="flex items-center justify-between gap-2 rounded-xl bg-zinc-100 px-3 py-2 text-xs dark:bg-zinc-800">
+                  <span className="text-zinc-600 dark:text-zinc-300">
+                    Saved as Serves {currentPP}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => scaleFormIngredientsTo(DEFAULT_PP)}
+                    className="rounded-lg bg-white px-2.5 py-1 font-semibold text-emerald-700 ring-1 ring-zinc-200 active:scale-95 dark:bg-zinc-700 dark:text-emerald-300 dark:ring-zinc-600"
+                  >
+                    Normalise to Serves 2
+                  </button>
+                </div>
+              );
+            }
+            return null;
+          })()}
+
+          <div className="grid grid-cols-2 gap-2">
             <input
-              type="number"
-              min={1}
-              value={servings}
-              onChange={(e) => setServings(e.target.value)}
-              placeholder="Servings"
-              className="w-20 rounded-xl bg-zinc-100 px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-emerald-500 dark:bg-zinc-800"
+              type="text"
+              value={prepTime}
+              onChange={(e) => setPrepTime(e.target.value)}
+              placeholder="Prep time (e.g. 15 min)"
+              aria-label="Prep time"
+              className="w-full rounded-xl bg-zinc-100 px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-emerald-500 dark:bg-zinc-800"
+            />
+            <input
+              type="text"
+              value={cookTime}
+              onChange={(e) => setCookTime(e.target.value)}
+              placeholder="Cook time (e.g. 25 min)"
+              aria-label="Cook time"
+              className="w-full rounded-xl bg-zinc-100 px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-emerald-500 dark:bg-zinc-800"
             />
           </div>
+
+          <input
+            type="text"
+            value={tags}
+            onChange={(e) => setTags(e.target.value)}
+            placeholder="Tags (comma-separated, e.g. Quick, Vegetarian)"
+            aria-label="Tags"
+            className="w-full rounded-xl bg-zinc-100 px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-emerald-500 dark:bg-zinc-800"
+          />
+
+          <input
+            type="text"
+            inputMode="url"
+            value={sourceUrl}
+            onChange={(e) => setSourceUrl(e.target.value)}
+            placeholder="Source URL (optional, e.g. https://...)"
+            aria-label="Source URL"
+            className="w-full rounded-xl bg-zinc-100 px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-emerald-500 dark:bg-zinc-800"
+          />
 
           <div className="space-y-2">
             <div className="flex items-center justify-between">
@@ -274,7 +553,7 @@ export function RecipesView({
           </div>
 
           <textarea
-            rows={3}
+            rows={4}
             value={instructions}
             onChange={(e) => setInstructions(e.target.value)}
             placeholder="Instructions (e.g., - Boil pasta)..."
@@ -282,10 +561,14 @@ export function RecipesView({
           />
           <button
             type="submit"
-            disabled={!title.trim()}
+            disabled={!title.trim() || savingForm}
             className="w-full rounded-xl bg-emerald-600 py-2.5 font-medium text-white active:scale-95 disabled:opacity-40"
           >
-            Save Recipe
+            {savingForm
+              ? "Saving..."
+              : editingRecipeId !== null
+                ? "Save Changes"
+                : "Save Recipe"}
           </button>
         </form>
       )}
@@ -330,9 +613,31 @@ export function RecipesView({
                       )}
                     </div>
                     <div className="mt-0.5 text-xs opacity-70">
-                      {recipe.servings} {recipe.servings === 1 ? "serving" : "servings"} ·{" "}
-                      {recipe.ingredients.length} ingredients
+                      Serves {recipe.servings} · {recipe.ingredients.length} ingredients
                     </div>
+                    {(recipe.prep_time || recipe.cook_time) && (
+                      <div className="mt-0.5 text-xs opacity-70">
+                        ⏱{" "}
+                        {[
+                          recipe.prep_time ? `Prep ${recipe.prep_time}` : null,
+                          recipe.cook_time ? `Cook ${recipe.cook_time}` : null,
+                        ]
+                          .filter(Boolean)
+                          .join(" · ")}
+                      </div>
+                    )}
+                    {parseTags(recipe.tags).length > 0 && (
+                      <div className="mt-1.5 flex flex-wrap gap-1">
+                        {parseTags(recipe.tags).map((tag) => (
+                          <span
+                            key={tag}
+                            className="rounded-full bg-black/5 px-2 py-0.5 text-[11px] font-medium dark:bg-white/10"
+                          >
+                            {tag}
+                          </span>
+                        ))}
+                      </div>
+                    )}
                   </button>
                   <div className="flex shrink-0 items-center gap-1.5">
                     {onList && onRemoveFromList && (
@@ -354,58 +659,120 @@ export function RecipesView({
                   </div>
                 </div>
 
-                {expanded && (
-                  <div className="mt-3 space-y-3 border-t border-black/10 pt-3 text-sm dark:border-white/10">
-                    {recipe.ingredients.length > 0 && (
-                      <ul className="list-disc space-y-1 pl-5 opacity-90">
-                        {recipe.ingredients.map((ing) => {
-                          const disp =
-                            unitSystem === "freedoms"
-                              ? ing.display_freedoms
-                              : ing.display_metric;
-                          const qtyLabel = disp ? formatQty(disp.quantity) : ing.quantity;
-                          const unitLabel = disp ? disp.unit : ing.unit;
-                          return (
-                            <li key={ing.id}>
-                              {[qtyLabel, unitLabel, ing.name].filter(Boolean).join(" ")}
-                            </li>
-                          );
-                        })}
-                      </ul>
-                    )}
-                    {recipe.instructions && (
-                      <p className="whitespace-pre-line opacity-80">
-                        {recipe.instructions}
-                      </p>
-                    )}
-                    <div className="flex items-center justify-between pt-1">
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          await api.toggleRecipeFavourite(recipe.id, !recipe.is_favourite);
-                          await onRefresh();
-                        }}
-                        className={`rounded-full px-3 py-1 text-xs font-semibold ring-1 transition active:scale-95 ${
-                          recipe.is_favourite
-                            ? "bg-emerald-600 text-white ring-emerald-600"
-                            : "bg-zinc-100 text-zinc-700 ring-zinc-300 dark:bg-zinc-800 dark:text-zinc-200 dark:ring-zinc-700"
-                        }`}
-                      >
-                        {recipe.is_favourite ? "⭐ Favourite" : "Set Favourite"}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          await api.deleteRecipe(recipe.id);
-                          await onRefresh();
-                        }}
-                        className="text-xs text-red-600 hover:underline dark:text-red-400"
-                      >
-                        Delete recipe
-                      </button>
+                {expanded && (() => {
+                  const externalLink = safeExternalHref(recipe.source_url);
+                  const viewPP = viewServingsByRecipe[recipe.id] ?? DEFAULT_PP;
+                  const viewScale = viewPP / Math.max(1, recipe.servings);
+                  return (
+                    <div className="mt-3 space-y-3 border-t border-black/10 pt-3 text-sm dark:border-white/10">
+                      {recipe.ingredients.length > 0 && (
+                        <div className="space-y-2">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-semibold uppercase tracking-wider opacity-65">
+                              Ingredients
+                            </span>
+                            <select
+                              value={viewPP}
+                              onChange={(e) => {
+                                const nextPP = Math.max(1, Number(e.target.value) || DEFAULT_PP);
+                                setViewServingsByRecipe((prev) => ({
+                                  ...prev,
+                                  [recipe.id]: nextPP,
+                                }));
+                              }}
+                              aria-label="Scale servings"
+                              className="rounded-lg bg-black/5 px-2 py-1 text-xs font-semibold outline-none ring-1 ring-black/10 focus:ring-2 focus:ring-emerald-500 dark:bg-white/10 dark:ring-white/15"
+                            >
+                              {buildPPOptions(recipe.servings).map((pp) => (
+                                <option key={pp} value={pp}>
+                                  Serves {pp}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                          <ul className="list-disc space-y-1 pl-5 opacity-90">
+                            {recipe.ingredients.map((ing) => {
+                              const disp =
+                                unitSystem === "freedoms"
+                                  ? ing.display_freedoms
+                                  : ing.display_metric;
+                              const baseQty = disp ? disp.quantity : ing.quantity;
+                              const baseUnit = disp ? disp.unit : ing.unit;
+                              const scaled =
+                                baseQty != null
+                                  ? scaleQuantityAndUnit(baseQty, baseUnit, viewScale)
+                                  : null;
+                              const qtyLabel = scaled ? formatQty(scaled.quantity) : null;
+                              const unitLabel = scaled ? scaled.unit : baseUnit;
+                              return (
+                                <li key={ing.id}>
+                                  {[qtyLabel, unitLabel, ing.name].filter(Boolean).join(" ")}
+                                </li>
+                              );
+                            })}
+                          </ul>
+                        </div>
+                      )}
+                      {recipe.instructions && (
+                        <p className="whitespace-pre-line opacity-80">
+                          {recipe.instructions}
+                        </p>
+                      )}
+                      {externalLink ? (
+                        <div>
+                          <a
+                            href={externalLink.href}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 text-xs font-medium text-emerald-700 hover:underline dark:text-emerald-300"
+                          >
+                            🔗 {externalLink.label} ↗
+                          </a>
+                        </div>
+                      ) : recipe.source_url ? (
+                        <p className="text-xs opacity-65">Source: {recipe.source_url}</p>
+                      ) : null}
+                      <div className="flex items-center justify-between pt-1">
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              await api.toggleRecipeFavourite(recipe.id, !recipe.is_favourite);
+                              await onRefresh();
+                            }}
+                            className={`rounded-full px-3 py-1 text-xs font-semibold ring-1 transition active:scale-95 ${
+                              recipe.is_favourite
+                                ? "bg-emerald-600 text-white ring-emerald-600"
+                                : "bg-zinc-100 text-zinc-700 ring-zinc-300 dark:bg-zinc-800 dark:text-zinc-200 dark:ring-zinc-700"
+                            }`}
+                          >
+                            {recipe.is_favourite ? "⭐ Favourite" : "Set Favourite"}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => openEditForm(recipe)}
+                            className="rounded-full bg-zinc-100 px-3 py-1 text-xs font-semibold text-zinc-700 ring-1 ring-zinc-300 transition active:scale-95 dark:bg-zinc-800 dark:text-zinc-200 dark:ring-zinc-700"
+                          >
+                            ✏️ Edit
+                          </button>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            if (editingRecipeId === recipe.id) {
+                              resetForm();
+                            }
+                            await api.deleteRecipe(recipe.id);
+                            await onRefresh();
+                          }}
+                          className="text-xs text-red-600 hover:underline dark:text-red-400"
+                        >
+                          Delete recipe
+                        </button>
+                      </div>
                     </div>
-                  </div>
-                )}
+                  );
+                })()}
               </li>
             );
           })}
@@ -443,14 +810,14 @@ export function RecipesView({
 
             <div className="flex items-center justify-between rounded-xl bg-zinc-100 px-3 py-2 dark:bg-zinc-800">
               <span className="text-xs font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
-                Servings
+                Serves
               </span>
               <div className="flex items-center gap-2">
                 <button
                   type="button"
                   disabled={modalServings <= 1}
                   onClick={() => setModalServings((s) => Math.max(1, s - 1))}
-                  aria-label="Decrease servings"
+                  aria-label="Decrease serves"
                   className="flex h-7 w-7 items-center justify-center rounded-lg bg-white text-sm font-bold shadow-xs active:scale-90 disabled:opacity-30 dark:bg-zinc-700"
                 >
                   −
@@ -461,7 +828,7 @@ export function RecipesView({
                 <button
                   type="button"
                   onClick={() => setModalServings((s) => s + 1)}
-                  aria-label="Increase servings"
+                  aria-label="Increase serves"
                   className="flex h-7 w-7 items-center justify-center rounded-lg bg-white text-sm font-bold text-emerald-600 shadow-xs active:scale-90 dark:bg-zinc-700 dark:text-emerald-400"
                 >
                   +
@@ -507,8 +874,10 @@ export function RecipesView({
                     const disp =
                       unitSystem === "freedoms" ? ing.display_freedoms : ing.display_metric;
                     const baseQty = disp ? disp.quantity : (ing.quantity ?? 1);
-                    const scaledQty = formatQty(Number((baseQty * scale).toFixed(2)));
-                    const unitLabel = disp ? disp.unit : ing.unit;
+                    const baseUnit = disp ? disp.unit : ing.unit;
+                    const scaled = scaleQuantityAndUnit(baseQty, baseUnit, scale);
+                    const scaledQty = formatQty(scaled.quantity);
+                    const unitLabel = scaled.unit;
                     return (
                       <li key={ing.id}>
                         <button
