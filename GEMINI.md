@@ -23,7 +23,11 @@
    * **Prompt before pushing feature deployments:** Whenever preparing to commit or push functional code or feature deployments, always ask the user whether this constitutes a version increase (and whether to tag the release in git).
    * **Docs-only exception:** Documentation-only updates (`README.md`, `GEMINI.md`, `CHANGELOG.md`, `*.md`) are **not** version increases and must not trigger a version bump.
 7. **Production Database Safety & Migration Warnings:**
-   * The live Asahi Linux server stores SQLite outside git at `../data/rpm_shop.db` (mounted to `/data/rpm_shop.db` in Docker), so `git pull` does not overwrite live data.
+   * The live Asahi Linux server stores SQLite outside git at `../data/rpm_shop.db` (mounted to `/data/rpm_shop.db` in Docker) and `*.db` is gitignored, so `git pull` / `git push` never syncs or overwrites live data (and `.db` files must **never** be committed to GitHub).
+   * **Prompt for Live DB Snapshot Before Schema/Format Changes:** Whenever starting work that modifies SQLite schema, `UNIQUE`/foreign-key constraints, or catalogue/recipe data formats, prompt the user to grab a fresh read-only snapshot from the server first and give them the exact commands to run (so migrations are tested locally against real production data via `RPM_SHOP_DB_PATH`):
+     1. Server snapshot (flushes `WAL` safely while live): `docker exec rpm-shoppin python3 -c "import sqlite3; s=sqlite3.connect('/data/rpm_shop.db'); d=sqlite3.connect('/data/rpm_shop_snapshot.db'); s.backup(d); d.close(); s.close()"`
+     2. Copy to Mac (`/tmp`, outside git): `scp <user>@<server-ip>:<path-to-data>/rpm_shop_snapshot.db /tmp/rpm_shop_prod_copy.db`
+     3. Run local backend against it: `RPM_SHOP_DB_PATH=/tmp/rpm_shop_prod_copy.db .venv/bin/uvicorn backend.main:app --reload --port 8000`
    * Any future schema, constraint, catalogue-seed, or data-format changes in `backend/db.py` or `backend/main.py` must include non-destructive, idempotent migration logic (`PRAGMA table_info` / `app_meta` version checks) so custom items, aliases, and recipes added on the deployed server are preserved.
    * **Explicit Deployment Warning:** Before committing or pushing any release that touches the database schema, unique constraints, or catalogue seeding/options, explicitly inform the user whether pulling to the deployed server will break existing DB rows or requires a backup/migration step first.
 
