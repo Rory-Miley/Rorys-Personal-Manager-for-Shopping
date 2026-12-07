@@ -1,18 +1,25 @@
 """FastAPI backend for RPM-Shop with REST endpoints and WebSocket live sync."""
 
+import asyncio
 from contextlib import asynccontextmanager
 import inspect
+import json
 from pathlib import Path
 import sqlite3
 from typing import Any, Optional
 
-from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse
+from dotenv import load_dotenv
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+load_dotenv(Path(__file__).resolve().parent.parent / ".env")
+
 from .db import get_connection, init_db, utc_now_iso
+from .recipe_importer import RecipeImportError, get_gemini_config, run_recipe_import
 from .units import (
+    DEFAULT_RECIPE_SERVINGS,
     convert_single,
     format_bucket,
     from_base_unit,
@@ -21,6 +28,7 @@ from .units import (
     step_increment_for_unit,
     to_base,
 )
+from .ytdlp_manager import check_latest_ytdlp, get_installed_version, update_ytdlp_binary
 
 FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend" / "dist"
 
@@ -152,6 +160,7 @@ class AliasBulkCreate(BaseModel):
 class CatalogItemCreate(BaseModel):
     name: str = Field(..., min_length=1, max_length=200)
     is_favourite: bool = False
+    is_pantry: bool = False
     freedom_unit: Optional[str] = Field(default=None, max_length=50)
     grams_per_cup: Optional[float] = Field(default=None, gt=0)
     default_quantity: Optional[float] = Field(default=None, gt=0)
@@ -161,6 +170,7 @@ class CatalogItemCreate(BaseModel):
 
 class CatalogItemUpdate(BaseModel):
     is_favourite: Optional[bool] = None
+    is_pantry: Optional[bool] = None
     freedom_unit: Optional[str] = Field(default=None, max_length=50)
     grams_per_cup: Optional[float] = Field(default=None, gt=0)
     default_quantity: Optional[float] = Field(default=None, gt=0)
@@ -216,6 +226,7 @@ def _load_catalog_map(conn: Any) -> dict[str, dict[str, Any]]:
     for row in rows:
         data = dict(row)
         data["is_favourite"] = bool(data["is_favourite"])
+        data["is_pantry"] = bool(data.get("is_pantry", 0))
         result[data["name"].strip().lower()] = data
     return result
 
@@ -696,6 +707,7 @@ def _attach_recipe_ingredient_displays(conn: Any, recipes: list[dict[str, Any]])
             entry = catalog_map.get(canonical_key)
             freedom_unit = entry["freedom_unit"] if entry else None
             grams_per_cup = entry["grams_per_cup"] if entry else None
+            ing["is_pantry"] = bool(entry["is_pantry"]) if entry else False
             qty = float(ing["quantity"]) if (ing.get("quantity") is not None and ing["quantity"] > 0) else 1.0
             ing["display_metric"] = convert_single(
                 qty,
@@ -926,6 +938,7 @@ def _hydrate_catalog_rows(conn: Any, rows: list[Any]) -> list[dict[str, Any]]:
     for r in rows:
         item = dict(r)
         item["is_favourite"] = bool(item["is_favourite"])
+        item["is_pantry"] = bool(item.get("is_pantry", 0))
         item["aliases"] = by_canonical.get(item["name"].strip().lower(), [])
         result.append(item)
     return result
@@ -956,14 +969,15 @@ async def create_catalog_item(body: CatalogItemCreate) -> dict[str, Any]:
             cursor = conn.execute(
                 """
                 INSERT INTO catalog_items (
-                    name, is_favourite, freedom_unit, grams_per_cup,
+                    name, is_favourite, is_pantry, freedom_unit, grams_per_cup,
                     default_quantity, default_unit, created_at, updated_at
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     name,
                     1 if body.is_favourite else 0,
+                    1 if body.is_pantry else 0,
                     freedom_unit,
                     body.grams_per_cup,
                     body.default_quantity,
@@ -1003,6 +1017,8 @@ async def update_catalog_item(catalog_id: int, body: CatalogItemUpdate) -> dict[
 
     if "is_favourite" in updates and updates["is_favourite"] is not None:
         updates["is_favourite"] = 1 if updates["is_favourite"] else 0
+    if "is_pantry" in updates and updates["is_pantry"] is not None:
+        updates["is_pantry"] = 1 if updates["is_pantry"] else 0
     if "freedom_unit" in updates:
         updates["freedom_unit"] = _validate_unit(updates["freedom_unit"])
     if "default_unit" in updates:
@@ -1056,6 +1072,7 @@ async def merge_catalog_item(source_id: int, body: CatalogMergeRequest) -> dict[
             raise HTTPException(status_code=404, detail="Catalogue item not found")
 
         merged_fav = 1 if (target["is_favourite"] or source["is_favourite"]) else 0
+        merged_pantry = 1 if (target["is_pantry"] or source["is_pantry"]) else 0
         merged_unit = target["freedom_unit"] or source["freedom_unit"]
         merged_grams = target["grams_per_cup"] or source["grams_per_cup"]
         target_name = target["name"].strip()
@@ -1064,10 +1081,10 @@ async def merge_catalog_item(source_id: int, body: CatalogMergeRequest) -> dict[
         conn.execute(
             """
             UPDATE catalog_items
-            SET is_favourite = ?, freedom_unit = ?, grams_per_cup = ?, updated_at = ?
+            SET is_favourite = ?, is_pantry = ?, freedom_unit = ?, grams_per_cup = ?, updated_at = ?
             WHERE id = ?
             """,
-            (merged_fav, merged_unit, merged_grams, now, body.target_id),
+            (merged_fav, merged_pantry, merged_unit, merged_grams, now, body.target_id),
         )
 
         conn.execute(
@@ -1333,6 +1350,8 @@ async def update_recipe(recipe_id: int, body: RecipeUpdate) -> dict[str, Any]:
             updates[field] = _clean_optional_text(updates[field])
     if "is_favourite" in updates and updates["is_favourite"] is not None:
         updates["is_favourite"] = 1 if updates["is_favourite"] else 0
+    if "is_pantry" in updates and updates["is_pantry"] is not None:
+        updates["is_pantry"] = 1 if updates["is_pantry"] else 0
 
     updated_item_sources = False
     with get_connection() as conn:
@@ -1523,6 +1542,180 @@ async def delete_alias(alias_id: int) -> None:
             raise HTTPException(status_code=404, detail="Alias not found")
     await manager.broadcast("aliases_updated")
     await manager.broadcast("catalog_updated")
+
+
+async def _prepare_import_context(
+    files: list[UploadFile],
+) -> tuple[list[tuple[str, Optional[str], bytes]], dict[str, str], dict[str, dict[str, Any]], list[str]]:
+    """Read uploaded multipart files and snapshot catalogue/alias lookup maps."""
+    uploaded_payloads: list[tuple[str, Optional[str], bytes]] = []
+    for upload in files:
+        if not upload.filename:
+            continue
+        raw = await upload.read()
+        if not raw:
+            continue
+        uploaded_payloads.append((upload.filename, upload.content_type, raw))
+
+    with get_connection() as conn:
+        alias_map = _load_alias_map(conn)
+        catalog_map = _load_catalog_map(conn)
+        catalog_names = [
+            r["name"].strip()
+            for r in conn.execute(
+                "SELECT name FROM catalog_items ORDER BY name COLLATE NOCASE ASC"
+            ).fetchall()
+            if r["name"] and r["name"].strip()
+        ]
+    return uploaded_payloads, alias_map, catalog_map, catalog_names
+
+
+@app.post("/api/recipes/import")
+async def import_recipe(
+    url: Optional[str] = Form(default=None),
+    text: Optional[str] = Form(default=None),
+    caption_only: bool = Form(default=False),
+    target_servings: int = Form(default=DEFAULT_RECIPE_SERVINGS),
+    files: list[UploadFile] = File(default=[]),
+) -> Any:
+    """Extract a structured recipe draft using Gemini without saving to SQLite."""
+    uploaded_payloads, alias_map, catalog_map, catalog_names = await _prepare_import_context(files)
+
+    try:
+        return await run_recipe_import(
+            url=url,
+            text=text,
+            caption_only=caption_only,
+            target_servings=target_servings,
+            uploaded_files=uploaded_payloads,
+            catalog_names=catalog_names,
+            alias_map=alias_map,
+            catalog_map=catalog_map,
+        )
+    except RecipeImportError as exc:
+        return JSONResponse(
+            status_code=exc.status_code,
+            content={
+                "detail": exc.detail,
+                "code": exc.code,
+                "allow_fallback": exc.allow_fallback,
+            },
+        )
+
+
+@app.post("/api/recipes/import/stream")
+async def import_recipe_stream(
+    url: Optional[str] = Form(default=None),
+    text: Optional[str] = Form(default=None),
+    caption_only: bool = Form(default=False),
+    target_servings: int = Form(default=DEFAULT_RECIPE_SERVINGS),
+    files: list[UploadFile] = File(default=[]),
+) -> StreamingResponse:
+    """Stream NDJSON progress milestones and final extracted recipe draft."""
+    uploaded_payloads, alias_map, catalog_map, catalog_names = await _prepare_import_context(files)
+
+    async def event_stream():
+        queue: asyncio.Queue[Optional[dict[str, Any]]] = asyncio.Queue()
+        loop = asyncio.get_running_loop()
+
+        def on_progress(percent: int, stage: str) -> None:
+            payload = {"type": "progress", "percent": percent, "stage": stage}
+            try:
+                running_loop = asyncio.get_running_loop()
+            except RuntimeError:
+                running_loop = None
+            if running_loop is loop:
+                queue.put_nowait(payload)
+            else:
+                loop.call_soon_threadsafe(queue.put_nowait, payload)
+
+        async def _run_worker() -> None:
+            try:
+                result = await run_recipe_import(
+                    url=url,
+                    text=text,
+                    caption_only=caption_only,
+                    target_servings=target_servings,
+                    uploaded_files=uploaded_payloads,
+                    catalog_names=catalog_names,
+                    alias_map=alias_map,
+                    catalog_map=catalog_map,
+                    on_progress=on_progress,
+                )
+                queue.put_nowait({"type": "result", "data": result})
+            except RecipeImportError as exc:
+                queue.put_nowait(
+                    {
+                        "type": "error",
+                        "status_code": exc.status_code,
+                        "detail": exc.detail,
+                        "code": exc.code,
+                        "allow_fallback": exc.allow_fallback,
+                    }
+                )
+            except Exception as exc:
+                queue.put_nowait(
+                    {
+                        "type": "error",
+                        "status_code": 500,
+                        "detail": f"Import failed: {exc}",
+                        "code": "import_error",
+                        "allow_fallback": False,
+                    }
+                )
+            finally:
+                queue.put_nowait(None)
+
+        worker = asyncio.create_task(_run_worker())
+        try:
+            while True:
+                item = await queue.get()
+                if item is None:
+                    break
+                yield json.dumps(item) + "\n"
+        finally:
+            if not worker.done():
+                worker.cancel()
+
+    return StreamingResponse(
+        event_stream(),
+        media_type="application/x-ndjson",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+@app.get("/api/system/importer-status")
+def get_importer_status() -> dict[str, Any]:
+    """Return Gemini configuration status and active yt-dlp/ffmpeg binary details."""
+    gemini = get_gemini_config()
+    ytdlp = get_installed_version()
+    return {
+        "gemini_configured": gemini["configured"],
+        "gemini_model": gemini["model"],
+        "ytdlp_available": ytdlp["available"],
+        "ytdlp_version": ytdlp["version"],
+        "ytdlp_source": ytdlp["source"],
+        "ytdlp_managed_path": ytdlp["managed_path"],
+        "ffmpeg_available": ytdlp["ffmpeg_available"],
+    }
+
+
+@app.get("/api/system/ytdlp/check")
+async def check_ytdlp_updates() -> dict[str, Any]:
+    """Check GitHub Releases for a newer standalone yt-dlp release."""
+    try:
+        return await check_latest_ytdlp()
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Could not check yt-dlp releases: {exc}") from exc
+
+
+@app.post("/api/system/ytdlp/update")
+async def update_ytdlp() -> dict[str, Any]:
+    """Download, SHA-256 verify, and atomically update the managed yt-dlp binary."""
+    try:
+        return await update_ytdlp_binary()
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"yt-dlp update failed: {exc}") from exc
 
 
 # --- Static Frontend Serving (mounted once frontend/ exists) ---

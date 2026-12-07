@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState, type FormEvent } from "react";
 import { api } from "../api";
-import type { Recipe, UnitSystem, UnitsMetadata } from "../types";
+import type { Recipe, RecipeImportResult, UnitSystem, UnitsMetadata } from "../types";
+import { ImportRecipeModal } from "./ImportRecipeModal";
 import { UnitSelect } from "./UnitSelect";
 
 interface IngredientDraft {
@@ -128,6 +129,8 @@ export function RecipesView({
   const [ingredients, setIngredients] = useState<IngredientDraft[]>([emptyIngredient()]);
   const [instructions, setInstructions] = useState("");
   const [savingForm, setSavingForm] = useState(false);
+  const [showImportModal, setShowImportModal] = useState(false);
+  const [importContext, setImportContext] = useState<RecipeImportResult | null>(null);
   const [expandedId, setExpandedId] = useState<number | null>(null);
   const [viewServingsByRecipe, setViewServingsByRecipe] = useState<Record<number, number>>({});
   const [modalRecipe, setModalRecipe] = useState<Recipe | null>(null);
@@ -166,11 +169,12 @@ export function RecipesView({
     setIngredients([emptyIngredient()]);
     setInstructions("");
     setEditingRecipeId(null);
+    setImportContext(null);
     setShowForm(false);
   };
 
   const openNewForm = () => {
-    if (showForm && editingRecipeId === null) {
+    if (showForm && editingRecipeId === null && importContext === null) {
       resetForm();
       return;
     }
@@ -184,12 +188,14 @@ export function RecipesView({
     setIngredients([emptyIngredient()]);
     setInstructions("");
     setEditingRecipeId(null);
+    setImportContext(null);
     setShowForm(true);
   };
 
   const openEditForm = (recipe: Recipe) => {
     const baseServings = Math.max(1, recipe.servings);
     setEditingRecipeId(recipe.id);
+    setImportContext(null);
     setTitle(recipe.title);
     setServings(String(baseServings));
     setIngredientsBaseServings(baseServings);
@@ -211,6 +217,52 @@ export function RecipesView({
     requestAnimationFrame(() => {
       formRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
     });
+  };
+
+  const handleImported = (result: RecipeImportResult) => {
+    const { draft } = result;
+    const baseServings = Math.max(1, draft.servings || DEFAULT_PP);
+    setShowImportModal(false);
+    setEditingRecipeId(null);
+    setImportContext(result);
+    setTitle(draft.title ?? "");
+    setServings(String(baseServings));
+    setIngredientsBaseServings(baseServings);
+    setPrepTime(draft.prep_time ?? "");
+    setCookTime(draft.cook_time ?? "");
+    setTags(draft.tags ?? "");
+    setSourceUrl(draft.source_url ?? "");
+    setInstructions(draft.instructions ?? "");
+    setIngredients(
+      draft.ingredients.length > 0
+        ? draft.ingredients.map((ing) => ({
+            quantity: ing.quantity != null ? formatQty(ing.quantity) : "",
+            unit: ing.unit ?? "",
+            name: ing.name,
+          }))
+        : [emptyIngredient()]
+    );
+    setShowForm(true);
+    requestAnimationFrame(() => {
+      formRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    });
+  };
+
+  const handleUseOriginalImport = () => {
+    if (!importContext) return;
+    const { original } = importContext;
+    const origServings = Math.max(1, original.servings || DEFAULT_PP);
+    setServings(String(origServings));
+    setIngredientsBaseServings(origServings);
+    setIngredients(
+      original.ingredients.length > 0
+        ? original.ingredients.map((ing) => ({
+            quantity: ing.quantity != null ? formatQty(ing.quantity) : "",
+            unit: ing.unit ?? "",
+            name: ing.name,
+          }))
+        : [emptyIngredient()]
+    );
   };
 
   const scaleFormIngredientsTo = (targetPP: number) => {
@@ -279,7 +331,9 @@ export function RecipesView({
   const handleAddToList = (recipe: Recipe) => {
     setModalRecipe(recipe);
     setModalServings(viewServingsByRecipe[recipe.id] ?? DEFAULT_PP);
-    setSelectedIngredientIds(new Set(recipe.ingredients.map((i) => i.id)));
+    setSelectedIngredientIds(
+      new Set(recipe.ingredients.filter((i) => !i.is_pantry).map((i) => i.id))
+    );
   };
 
   const handleToggleIngredient = (id: number) => {
@@ -352,10 +406,17 @@ export function RecipesView({
           </button>
           <button
             type="button"
+            onClick={() => setShowImportModal(true)}
+            className="rounded-xl bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-700 ring-1 ring-emerald-200 transition active:scale-95 dark:bg-emerald-950/60 dark:text-emerald-300 dark:ring-emerald-800"
+          >
+            ✨ Import
+          </button>
+          <button
+            type="button"
             onClick={openNewForm}
             className="rounded-xl bg-emerald-600 px-3.5 py-2 text-sm font-medium text-white active:scale-95"
           >
-            {showForm && editingRecipeId === null ? "Cancel" : "+ New"}
+            {showForm && editingRecipeId === null && importContext === null ? "Cancel" : "+ New"}
           </button>
         </div>
       </div>
@@ -391,6 +452,34 @@ export function RecipesView({
               Cancel
             </button>
           </div>
+
+          {importContext && (
+            <div className="space-y-1.5 rounded-xl bg-emerald-50 p-3 text-xs text-emerald-900 ring-1 ring-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-100 dark:ring-emerald-800">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-semibold">
+                  {importContext.original.servings !== importContext.draft.servings
+                    ? `✨ Imported from Serves ${importContext.original.servings} → scaled to Serves ${importContext.draft.servings}`
+                    : `✨ Imported (Serves ${importContext.original.servings})`}
+                </span>
+                {importContext.original.servings !== importContext.draft.servings && (
+                  <button
+                    type="button"
+                    onClick={handleUseOriginalImport}
+                    className="rounded-lg bg-white px-2.5 py-1 font-semibold text-emerald-700 ring-1 ring-emerald-200 active:scale-95 dark:bg-zinc-800 dark:text-emerald-300 dark:ring-emerald-700"
+                  >
+                    Use original (Serves {importContext.original.servings})
+                  </button>
+                )}
+              </div>
+              {importContext.meta.warnings.length > 0 && (
+                <ul className="list-disc space-y-0.5 pl-4 text-[11px] opacity-85">
+                  {importContext.meta.warnings.map((w, i) => (
+                    <li key={i}>{w}</li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
 
           <div className="flex gap-2">
             <input
@@ -898,7 +987,14 @@ export function RecipesView({
                           >
                             {checked ? "✓" : ""}
                           </span>
-                          <span className="min-w-0 flex-1 font-medium">{ing.name}</span>
+                          <span className="flex min-w-0 flex-1 items-center gap-1.5 font-medium">
+                            <span className="truncate">{ing.name}</span>
+                            {ing.is_pantry && (
+                              <span className="shrink-0 rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 dark:bg-amber-950/70 dark:text-amber-300">
+                                Pantry
+                              </span>
+                            )}
+                          </span>
                           <span className="shrink-0 text-xs tabular-nums opacity-75">
                             {[scaledQty, unitLabel].filter(Boolean).join(" ")}
                           </span>
@@ -932,6 +1028,12 @@ export function RecipesView({
           </div>
         </div>
       )}
+
+      <ImportRecipeModal
+        isOpen={showImportModal}
+        onClose={() => setShowImportModal(false)}
+        onImported={handleImported}
+      />
     </div>
   );
 }

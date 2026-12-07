@@ -11,6 +11,7 @@ from .catalog_seed import DEFAULT_CATALOG_ITEMS
 
 DEFAULT_DB_PATH = Path(__file__).resolve().parent / "rpm_shop.db"
 DEFAULT_FAVOURITES = ("Cheddar", "Cucumbers", "Bread", "Pasta", "Wheat wraps")
+DEFAULT_PANTRY_ITEMS = ("Salt", "Black pepper", "Water")
 DEFAULT_CATALOG_UNIT_PREFS = (
     ("Oats", "cup", 100.0),
     ("Flour", "cup", 120.0),
@@ -150,6 +151,7 @@ def init_db() -> None:
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 name TEXT NOT NULL UNIQUE COLLATE NOCASE,
                 is_favourite INTEGER NOT NULL DEFAULT 0,
+                is_pantry INTEGER NOT NULL DEFAULT 0,
                 freedom_unit TEXT,
                 grams_per_cup REAL,
                 default_quantity REAL,
@@ -180,6 +182,10 @@ def init_db() -> None:
             conn.execute("ALTER TABLE catalog_items ADD COLUMN default_quantity REAL")
         if "default_unit" not in catalog_cols:
             conn.execute("ALTER TABLE catalog_items ADD COLUMN default_unit TEXT")
+        if "is_pantry" not in catalog_cols:
+            conn.execute(
+                "ALTER TABLE catalog_items ADD COLUMN is_pantry INTEGER NOT NULL DEFAULT 0"
+            )
 
         source_cols = {
             r["name"] for r in conn.execute("PRAGMA table_info(item_sources)").fetchall()
@@ -326,3 +332,17 @@ def init_db() -> None:
                     (def_qty, def_unit, now, item_name),
                 )
             conn.execute("INSERT INTO app_meta (key, value) VALUES ('catalog_fav_defaults_seeded', '1')")
+
+        if conn.execute("SELECT 1 FROM app_meta WHERE key = 'pantry_defaults_seeded'").fetchone() is None:
+            for item_name in DEFAULT_PANTRY_ITEMS:
+                conn.execute(
+                    """
+                    INSERT INTO catalog_items (name, is_favourite, is_pantry, created_at, updated_at)
+                    VALUES (?, 0, 1, ?, ?)
+                    ON CONFLICT(name) DO UPDATE SET
+                        is_pantry = 1,
+                        updated_at = excluded.updated_at
+                    """,
+                    (item_name, now, now),
+                )
+            conn.execute("INSERT INTO app_meta (key, value) VALUES ('pantry_defaults_seeded', '1')")

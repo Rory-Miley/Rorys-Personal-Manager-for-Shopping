@@ -2,16 +2,34 @@ import { enqueueMutation } from "./offline";
 import type {
   CatalogItem,
   FavouriteItem,
+  ImporterStatus,
   ItemAlias,
   ItemCreate,
   Recipe,
   RecipeCreate,
+  RecipeImportResult,
   RecipeUpdate,
   ShoppingItem,
   SyncEvent,
   UnitSystem,
   UnitsMetadata,
+  YtdlpCheckResult,
+  YtdlpUpdateResult,
 } from "./types";
+
+export class ImportApiError extends Error {
+  status: number;
+  code: string;
+  allowFallback: boolean;
+
+  constructor(message: string, status: number, code: string, allowFallback: boolean) {
+    super(message);
+    this.name = "ImportApiError";
+    this.status = status;
+    this.code = code;
+    this.allowFallback = allowFallback;
+  }
+}
 
 function isOfflineError(err: unknown): boolean {
   if (typeof navigator !== "undefined" && !navigator.onLine) return true;
@@ -54,6 +72,30 @@ async function mutateOrQueue<T>(
   }
 }
 
+async function parseImportErrorResponse(res: Response): Promise<ImportApiError> {
+  const rawText = await res.text();
+  try {
+    const parsed = JSON.parse(rawText) as {
+      detail?: string;
+      code?: string;
+      allow_fallback?: boolean;
+    };
+    return new ImportApiError(
+      parsed.detail || `Import failed (${res.status})`,
+      res.status,
+      parsed.code || "import_error",
+      Boolean(parsed.allow_fallback)
+    );
+  } catch {
+    return new ImportApiError(
+      rawText || `Import failed (${res.status})`,
+      res.status,
+      "import_error",
+      false
+    );
+  }
+}
+
 export const api = {
   getUnits: () => request<UnitsMetadata>("/api/units"),
 
@@ -81,6 +123,7 @@ export const api = {
   createCatalogItem: (body: {
     name: string;
     is_favourite?: boolean;
+    is_pantry?: boolean;
     freedom_unit?: string | null;
     grams_per_cup?: number | null;
     default_quantity?: number | null;
@@ -95,6 +138,7 @@ export const api = {
     id: number,
     patch: {
       is_favourite?: boolean;
+      is_pantry?: boolean;
       freedom_unit?: string | null;
       grams_per_cup?: number | null;
       default_quantity?: number | null;
@@ -160,6 +204,99 @@ export const api = {
   removeRecipeFromList: (id: number) =>
     request<{ removed_items: number; updated_items: number }>(`/api/recipes/${id}/from-list`, {
       method: "DELETE",
+    }),
+  importRecipe: async (formData: FormData): Promise<RecipeImportResult> => {
+    const res = await fetch("/api/recipes/import", {
+      method: "POST",
+      body: formData,
+    });
+    if (!res.ok) {
+      throw await parseImportErrorResponse(res);
+    }
+    return res.json() as Promise<RecipeImportResult>;
+  },
+  importRecipeStream: async (
+    formData: FormData,
+    onProgress: (percent: number, stage: string) => void
+  ): Promise<RecipeImportResult> => {
+    const res = await fetch("/api/recipes/import/stream", {
+      method: "POST",
+      body: formData,
+    });
+    if (!res.ok) {
+      throw await parseImportErrorResponse(res);
+    }
+    if (!res.body) {
+      return api.importRecipe(formData);
+    }
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    let finalResult: RecipeImportResult | null = null;
+
+    const handleLine = (rawLine: string) => {
+      const trimmed = rawLine.trim();
+      if (!trimmed) return;
+      const evt = JSON.parse(trimmed) as
+        | { type: "progress"; percent: number; stage: string }
+        | {
+            type: "error";
+            status_code?: number;
+            detail?: string;
+            code?: string;
+            allow_fallback?: boolean;
+          }
+        | { type: "result"; data: RecipeImportResult };
+
+      if (evt.type === "progress") {
+        onProgress(evt.percent, evt.stage);
+      } else if (evt.type === "error") {
+        throw new ImportApiError(
+          evt.detail || "Import failed",
+          evt.status_code ?? 422,
+          evt.code || "import_error",
+          Boolean(evt.allow_fallback)
+        );
+      } else if (evt.type === "result") {
+        finalResult = evt.data;
+      }
+    };
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (value) {
+        buffer += decoder.decode(value, { stream: !done });
+        const lines = buffer.split("\n");
+        buffer = lines.pop() ?? "";
+        for (const line of lines) {
+          handleLine(line);
+        }
+      }
+      if (done) break;
+    }
+
+    buffer += decoder.decode();
+    if (buffer.trim()) {
+      handleLine(buffer);
+    }
+
+    if (!finalResult) {
+      throw new ImportApiError(
+        "Import stream ended without a result.",
+        500,
+        "import_error",
+        false
+      );
+    }
+    return finalResult;
+  },
+
+  getImporterStatus: () => request<ImporterStatus>("/api/system/importer-status"),
+  checkYtdlpUpdate: () => request<YtdlpCheckResult>("/api/system/ytdlp/check"),
+  updateYtdlp: () =>
+    request<YtdlpUpdateResult>("/api/system/ytdlp/update", {
+      method: "POST",
     }),
 };
 

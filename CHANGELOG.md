@@ -4,6 +4,19 @@ All notable changes to **RPM-Shoppin'** will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.2] - 2026-12-07
+
+### Added
+- Added **AI Recipe Import (`✨ Import`)** powered by Gemini (`google-genai`, defaulting to `gemini-3.5-flash` for compatibility with Google AI Studio `AQ.` keys):
+  - Created [backend/recipe_importer.py](backend/recipe_importer.py) and endpoints `POST /api/recipes/import` and NDJSON-streaming `POST /api/recipes/import/stream` supporting Instagram Reels / video URLs (full `yt-dlp` + `ffmpeg` video/audio + caption multimodal analysis or optional caption-only mode), standard recipe URLs (SSRF-safe fetch with Schema.org `JSON-LD` and cleaned HTML extraction plus paywall/NYT Cooking fallback detection), pasted text, and multi-file uploads (Print-to-PDF, screenshots, cookbook photos, saved videos).
+  - Extracts the true original recipe and original `Serves` count using existing household catalogue names, then deterministically normalises units/aliases and scales to `Serves 2` in Python via `scale_recipe_ingredients()` before pre-filling the Recipe Editor with a one-tap `Use original (Serves X)` revert option.
+  - Created [ImportRecipeModal.tsx](frontend/src/components/ImportRecipeModal.tsx) and `importRecipeStream` in [api.ts](frontend/src/api.ts) featuring a real streamed grey→green completion progress bar (`0% → 100%`) with live `yt-dlp` download percentage parsing and paywall/block fallback buttons that preserve `source_url`.
+- Added **Pantry staples ("Uncheck by default")** via a non-destructive `catalog_items.is_pantry` column and one-time `pantry_defaults_seeded` migration (`Salt`, `Black pepper`, `Water`) in [backend/db.py](backend/db.py), a `🧂 Pantry` toggle/badge in [ConfigureView.tsx](frontend/src/components/ConfigureView.tsx), and automatic unchecked-by-default selection in the `+ To List` modal in [RecipesView.tsx](frontend/src/components/RecipesView.tsx).
+- Added a **self-updating standalone `yt-dlp` binary manager** ([backend/ytdlp_manager.py](backend/ytdlp_manager.py)) storing updates outside git next to the SQLite database (`/data/bin/yt-dlp`), endpoints `/api/system/importer-status`, `/api/system/ytdlp/check`, and `/api/system/ytdlp/update` (SHA-256 verified against `SHA2-256SUMS`, smoke-tested, and atomically swapped with zero restarts), and a collapsible **System & Recipe Importer** panel in [ConfigureView.tsx](frontend/src/components/ConfigureView.tsx).
+
+### Changed
+- Updated [deploy/Dockerfile](deploy/Dockerfile) to install `ffmpeg` and `ca-certificates`, updated [deploy/compose.yaml](deploy/compose.yaml) to pass `.env` into `rpm-shoppin`, updated [backend/requirements.txt](backend/requirements.txt), [.env.example](.env.example), and [.gitignore](.gitignore) (ignoring `backend/bin/` and `backend/temp/`), updated [README.md](README.md) and [shopping_list_app_architecture.md](shopping_list_app_architecture.md), and bumped the app version to `v1.2` ([version.ts](frontend/src/version.ts), [package.json](frontend/package.json), [sw.js](frontend/public/sw.js) `rpm-shoppin-v7`).
+
 ## [1.1.1] - 2026-12-07
 
 ### Added

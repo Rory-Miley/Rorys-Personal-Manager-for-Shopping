@@ -3,6 +3,8 @@ __pycache__/
 *.py[cod]
 .venv/
 venv/
+backend/bin/
+backend/temp/
 
 # SQLite databases
 *.db

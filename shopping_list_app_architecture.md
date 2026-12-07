@@ -75,7 +75,9 @@ Rorys-Personal-Manager-for-Shopping/
 │   ├── main.py               # FastAPI app, REST API, WebSocket broadcast, static file serving
 │   ├── db.py                 # SQLite connection & schema initialization
 │   ├── units.py              # Acceptable units & metric/US conversion matrix
-│   └── requirements.txt      # Python dependencies (fastapi, uvicorn, etc.)
+│   ├── recipe_importer.py    # Gemini AI multimodal recipe importer & SSRF-safe extractors
+│   ├── ytdlp_manager.py      # Managed standalone yt-dlp binary check/update helper
+│   └── requirements.txt      # Python dependencies (fastapi, uvicorn, google-genai, yt-dlp, etc.)
 ├── frontend/
 │   ├── package.json          # React, TypeScript, Tailwind CSS, Vite dependencies
 │   ├── vite.config.ts        # Vite config with /api and /ws dev proxy to :8000
@@ -85,12 +87,13 @@ Rorys-Personal-Manager-for-Shopping/
 │   │   └── sw.js             # Service worker for caching static app shell assets
 │   └── src/
 │       ├── App.tsx           # Bottom tab bar shell (List / Recipes / Configure), unit toggle & WS sync
-│       ├── api.ts            # Typed REST & WebSocket client
+│       ├── api.ts            # Typed REST, NDJSON stream & WebSocket client
 │       ├── types.ts          # Shared TypeScript interfaces
-│       └── components/       # ShoppingListView, RecipesView, ConfigureView, UnitSelect
+│       └── components/       # ShoppingListView, RecipesView, ImportRecipeModal, ConfigureView, UnitSelect
 └── deploy/
-    ├── Dockerfile            # ARM64-compatible container definition
-    └── compose.yaml          # Optional Docker Compose for app + cloudflared
+    ├── Dockerfile            # ARM64-compatible container definition (with ffmpeg)
+    ├── compose.yaml          # Optional Docker Compose for app + cloudflared
+    └── snapshot_db.sh        # WAL-safe live SQLite snapshot & backup helper script
 ```
 
 ---
@@ -168,6 +171,7 @@ Rorys-Personal-Manager-for-Shopping/
 | `id` | `INTEGER PRIMARY KEY` | Unique catalogue item ID. |
 | `name` | `TEXT NOT NULL UNIQUE` | Canonical item name (auto-populated from list, recipes, and aliases). |
 | `is_favourite` | `INTEGER NOT NULL` | `1` = shown in List Favourites bar & highlighted green in Configure. |
+| `is_pantry` | `INTEGER NOT NULL` | `1` = pantry staple unchecked by default in Recipe `+ To List` modal. |
 | `freedom_unit` | `TEXT` *(optional)* | Preferred US/freedoms display unit override (e.g., `'lb'`, `'cup'`). |
 | `grams_per_cup` | `REAL` *(optional)* | Density conversion factor enabling weight ↔ cup conversion in Freedoms mode. |
 | `default_quantity` | `REAL` *(optional)* | Default quantity added when tapped from the List Favourites bar (defaults to `1`). |

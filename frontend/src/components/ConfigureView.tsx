@@ -1,6 +1,12 @@
-import { useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { api } from "../api";
-import type { CatalogItem, UnitSystem, UnitsMetadata } from "../types";
+import type {
+  CatalogItem,
+  ImporterStatus,
+  UnitSystem,
+  UnitsMetadata,
+  YtdlpCheckResult,
+} from "../types";
 import { UnitSelect } from "./UnitSelect";
 
 interface Props {
@@ -31,6 +37,72 @@ export function ConfigureView({ catalog, unitsMeta, unitSystem, onRefresh }: Pro
   const [mergeTargets, setMergeTargets] = useState<Record<number, string>>({});
   const [mergingId, setMergingId] = useState<number | null>(null);
   const [cardErrors, setCardErrors] = useState<Record<number, string>>({});
+
+  const [showSystemCard, setShowSystemCard] = useState(false);
+  const [importerStatus, setImporterStatus] = useState<ImporterStatus | null>(null);
+  const [ytdlpCheck, setYtdlpCheck] = useState<YtdlpCheckResult | null>(null);
+  const [checkingUpdates, setCheckingUpdates] = useState(false);
+  const [updatingYtdlp, setUpdatingYtdlp] = useState(false);
+  const [systemMessage, setSystemMessage] = useState<string | null>(null);
+  const [systemError, setSystemError] = useState<string | null>(null);
+
+  useEffect(() => {
+    void api
+      .getImporterStatus()
+      .then(setImporterStatus)
+      .catch(() => {});
+  }, []);
+
+  const handleCheckYtdlp = async () => {
+    if (checkingUpdates) return;
+    setCheckingUpdates(true);
+    setSystemError(null);
+    setSystemMessage(null);
+    try {
+      const check = await api.checkYtdlpUpdate();
+      setYtdlpCheck(check);
+      if (!check.update_available) {
+        setSystemMessage(
+          check.current_version
+            ? `yt-dlp is up to date (${check.current_version}).`
+            : "Checked latest release."
+        );
+      }
+    } catch (err) {
+      setSystemError(
+        err instanceof Error ? err.message : "Could not check GitHub for yt-dlp updates."
+      );
+    } finally {
+      setCheckingUpdates(false);
+    }
+  };
+
+  const handleUpdateYtdlp = async () => {
+    if (updatingYtdlp) return;
+    setUpdatingYtdlp(true);
+    setSystemError(null);
+    setSystemMessage(null);
+    try {
+      const res = await api.updateYtdlp();
+      setSystemMessage(
+        `Updated yt-dlp ${res.previous_version ?? "bundled"} → ${res.current_version} (active immediately).`
+      );
+      setYtdlpCheck({
+        current_version: res.current_version,
+        latest_version: res.latest_version,
+        update_available: false,
+        source: res.source,
+        release_url: ytdlpCheck?.release_url ?? null,
+        published_at: ytdlpCheck?.published_at ?? null,
+      });
+      const fresh = await api.getImporterStatus();
+      setImporterStatus(fresh);
+    } catch (err) {
+      setSystemError(err instanceof Error ? err.message : "Could not update yt-dlp.");
+    } finally {
+      setUpdatingYtdlp(false);
+    }
+  };
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -70,6 +142,11 @@ export function ConfigureView({ catalog, unitsMeta, unitSystem, onRefresh }: Pro
 
   const handleToggleFavourite = async (item: CatalogItem) => {
     await api.updateCatalogItem(item.id, { is_favourite: !item.is_favourite });
+    await onRefresh();
+  };
+
+  const handleTogglePantry = async (item: CatalogItem) => {
+    await api.updateCatalogItem(item.id, { is_pantry: !item.is_pantry });
     await onRefresh();
   };
 
@@ -248,10 +325,17 @@ export function ConfigureView({ catalog, unitsMeta, unitSystem, onRefresh }: Pro
                 <button
                   type="button"
                   onClick={() => setExpandedId(expanded ? null : item.id)}
-                  className="flex w-full items-center justify-between px-4 py-3 text-left"
+                  className="flex w-full items-center justify-between gap-2 px-4 py-3 text-left"
                 >
-                  <span className="font-medium">{item.name}</span>
-                  <span className="text-xs opacity-60">{expanded ? "▾" : "▸"}</span>
+                  <span className="flex min-w-0 flex-wrap items-center gap-2">
+                    <span className="font-medium">{item.name}</span>
+                    {item.is_pantry && (
+                      <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-medium text-amber-800 dark:bg-amber-950/60 dark:text-amber-300">
+                        🧂 Pantry
+                      </span>
+                    )}
+                  </span>
+                  <span className="shrink-0 text-xs opacity-60">{expanded ? "▾" : "▸"}</span>
                 </button>
 
                 {expanded && (
@@ -270,6 +354,23 @@ export function ConfigureView({ catalog, unitsMeta, unitSystem, onRefresh }: Pro
                         }`}
                       >
                         {item.is_favourite ? "⭐ Favourite" : "Set Favourite"}
+                      </button>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-medium opacity-80">
+                        Pantry staple (unchecked in + To List)
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => void handleTogglePantry(item)}
+                        className={`shrink-0 rounded-full px-3 py-1 text-xs font-semibold ring-1 transition active:scale-95 ${
+                          item.is_pantry
+                            ? "bg-amber-600 text-white ring-amber-600"
+                            : "bg-zinc-100 text-zinc-700 ring-zinc-300 dark:bg-zinc-800 dark:text-zinc-200 dark:ring-zinc-700"
+                        }`}
+                      >
+                        {item.is_pantry ? "🧂 Pantry" : "Mark Pantry"}
                       </button>
                     </div>
 
@@ -496,6 +597,123 @@ export function ConfigureView({ catalog, unitsMeta, unitSystem, onRefresh }: Pro
           })}
         </ul>
       )}
+
+      <section className="rounded-2xl bg-white shadow-sm ring-1 ring-zinc-200 dark:bg-zinc-900 dark:ring-zinc-800">
+        <button
+          type="button"
+          onClick={() => {
+            const next = !showSystemCard;
+            setShowSystemCard(next);
+            if (next && !importerStatus) {
+              void api
+                .getImporterStatus()
+                .then(setImporterStatus)
+                .catch(() => {});
+            }
+          }}
+          className="flex w-full items-center justify-between px-4 py-3 text-left"
+        >
+          <div>
+            <span className="text-xs font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+              System &amp; Recipe Importer
+            </span>
+            {importerStatus && (
+              <p className="mt-0.5 text-[11px] text-zinc-500 dark:text-zinc-400">
+                Gemini: {importerStatus.gemini_configured ? importerStatus.gemini_model : "Not configured"}{" "}
+                · yt-dlp: {importerStatus.ytdlp_version ?? "Missing"}
+              </p>
+            )}
+          </div>
+          <span className="text-xs opacity-60">{showSystemCard ? "▾" : "▸"}</span>
+        </button>
+
+        {showSystemCard && (
+          <div className="space-y-3 border-t border-black/10 px-4 py-3 text-sm dark:border-white/10">
+            <div className="flex items-center justify-between gap-2 text-xs">
+              <span className="font-medium text-zinc-600 dark:text-zinc-300">Gemini AI</span>
+              <span
+                className={`rounded-full px-2.5 py-0.5 font-semibold ${
+                  importerStatus?.gemini_configured
+                    ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300"
+                    : "bg-red-100 text-red-700 dark:bg-red-950/60 dark:text-red-300"
+                }`}
+              >
+                {importerStatus?.gemini_configured
+                  ? `Ready (${importerStatus.gemini_model})`
+                  : "GEMINI_API_KEY missing"}
+              </span>
+            </div>
+
+            <div className="flex items-center justify-between gap-2 text-xs">
+              <span className="font-medium text-zinc-600 dark:text-zinc-300">ffmpeg</span>
+              <span
+                className={`rounded-full px-2.5 py-0.5 font-semibold ${
+                  importerStatus?.ffmpeg_available
+                    ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300"
+                    : "bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300"
+                }`}
+              >
+                {importerStatus?.ffmpeg_available ? "Available" : "Not found"}
+              </span>
+            </div>
+
+            <div className="space-y-2 border-t border-black/10 pt-2.5 dark:border-white/10">
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <span className="font-medium text-zinc-600 dark:text-zinc-300">
+                  yt-dlp (Instagram / Video)
+                </span>
+                <span className="font-mono text-xs text-zinc-700 dark:text-zinc-200">
+                  {importerStatus?.ytdlp_version
+                    ? `${importerStatus.ytdlp_version} (${importerStatus.ytdlp_source})`
+                    : "Not installed"}
+                </span>
+              </div>
+
+              {ytdlpCheck && ytdlpCheck.latest_version && (
+                <p className="text-xs text-zinc-600 dark:text-zinc-300">
+                  Latest GitHub release:{" "}
+                  <span className="font-mono font-semibold">{ytdlpCheck.latest_version}</span>
+                  {ytdlpCheck.update_available ? " — update available" : " — up to date"}
+                </p>
+              )}
+
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  disabled={checkingUpdates || updatingYtdlp}
+                  onClick={() => void handleCheckYtdlp()}
+                  className="rounded-xl bg-zinc-100 px-3 py-1.5 text-xs font-semibold text-zinc-700 ring-1 ring-zinc-300 transition active:scale-95 disabled:opacity-40 dark:bg-zinc-800 dark:text-zinc-200 dark:ring-zinc-700"
+                >
+                  {checkingUpdates ? "Checking..." : "Check for updates"}
+                </button>
+                {(ytdlpCheck?.update_available || !importerStatus?.ytdlp_available) && (
+                  <button
+                    type="button"
+                    disabled={updatingYtdlp}
+                    onClick={() => void handleUpdateYtdlp()}
+                    className="rounded-xl bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white transition active:scale-95 disabled:opacity-40"
+                  >
+                    {updatingYtdlp
+                      ? "Updating yt-dlp..."
+                      : `Update yt-dlp${ytdlpCheck?.latest_version ? ` (${ytdlpCheck.latest_version})` : ""}`}
+                  </button>
+                )}
+              </div>
+
+              {systemMessage && (
+                <p className="text-xs font-medium text-emerald-700 dark:text-emerald-300">
+                  {systemMessage}
+                </p>
+              )}
+              {systemError && (
+                <p className="text-xs font-medium text-red-600 dark:text-red-400">
+                  {systemError}
+                </p>
+              )}
+            </div>
+          </div>
+        )}
+      </section>
     </div>
   );
 }

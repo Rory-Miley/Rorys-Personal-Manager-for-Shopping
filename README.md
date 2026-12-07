@@ -23,23 +23,22 @@ See [shopping_list_app_architecture.md](shopping_list_app_architecture.md) for t
 * **Per-Person (`Serves`) Scaling & 2-Serving Default:** Recipes default to `Serves 2`, include a live `Serves` dropdown when reading recipes (carrying through into `+ To List`), and offer explicit ingredient scaling or one-tap `Normalise to Serves 2` in Edit mode.
 * **Recipe Editing & Metadata:** Edit existing recipes in place (`✏️ Edit`) with `prep_time`, `cook_time`, comma-separated `tags`, and clickable `source_url` links, while automatically syncing renamed recipes onto active shopping list source pills.
 * **Recipe Favourites, Search & Filtering:** Favourite recipes (`⭐`), search by title, tag, or ingredient, and filter to `⭐ Favourites`.
-* **Add-to-List Popup Modal:** Review and uncheck ingredients you already have and scale `Serves` before adding items to your shopping list.
+* **Add-to-List Popup Modal & Pantry Defaults:** Review and uncheck ingredients you already have and scale `Serves` before adding items to your shopping list; **Pantry staples** (`Salt`, `Black pepper`, `Water`, or any item toggled in Configure) start unchecked by default.
+* **AI Recipe Import (`✨ Import`):** Gemini-powered multimodal import from Instagram Reels (full video + audio + caption analysis via `yt-dlp` + `ffmpeg`, or fast caption-only mode), standard recipe URLs (Schema.org `JSON-LD` / HTML), pasted text, and multi-file uploads (NYT Cooking Print-to-PDF, screenshots, cookbook photos, saved videos), featuring a real streamed grey→green completion progress bar, original serving extraction, and deterministic scaling to `Serves 2` (with one-tap revert to original).
 
 ### 4. Configure (Items Database)
 * **Unified Searchable Catalogue:** Tracks every item ever used, seeded with 103 common ingredients and household/kitchen utilities (`Sponges`, `Bin bags`, `Dishwasher tabs`).
-* **Per-Item Preferences & Merging:** Toggle Favourites (emerald highlight), filter to `⭐ Favourites`, set Freedoms preferred units and `grams_per_cup`, manage lowercase alias rules, or merge duplicate items directly into an existing item.
+* **Per-Item Preferences, Pantry Staples & Merging:** Toggle Favourites (emerald highlight), toggle `🧂 Pantry` staples (unchecked by default in `+ To List`), filter to `⭐ Favourites`, set Freedoms preferred units and `grams_per_cup`, manage lowercase alias rules, or merge duplicate items directly into an existing item.
+* **System & Recipe Importer Panel:** Collapsible diagnostics card showing Gemini configuration/model status, `ffmpeg` availability, and a one-tap **Check for updates / Update `yt-dlp`** workflow that updates the persistent standalone binary with SHA-256 verification without git pulls or container restarts.
 
 ### 5. Mobile-First PWA Shell & Offline Dead-Zone Mode
-* **3-Tab Bottom Navigation:** One-handed `List` / `Recipes` / `Configure` bar with system-aware auto dark mode, header version badge (`v1.1`), PWA manifest, and Home Screen icons (`192×192`, `512×512`, `180×180`, `32×32`).
+* **3-Tab Bottom Navigation:** One-handed `List` / `Recipes` / `Configure` bar with system-aware auto dark mode, header version badge (`v1.2`), PWA manifest, and Home Screen icons (`192×192`, `512×512`, `180×180`, `32×32`).
 * **Offline-First Store Mode:** IndexedDB cached snapshots (`items`, `recipes`, `catalog`, `units`), optimistic offline list mutations (add, check/uncheck, step quantity, delete), and automatic queue replay upon reconnecting, paired with service worker (`sw.js`) app-shell caching.
 * **ARM64 Docker & Cloudflare Tunnel/Access Deployment:** Containerised FastAPI + Vite stack ([deploy/Dockerfile](deploy/Dockerfile), [deploy/compose.yaml](deploy/compose.yaml)) running on Asahi Linux behind Cloudflare Tunnel and One-time PIN Cloudflare Access, with credential-aware PWA manifest loading.
 
 ---
 
 ## Planned Features (Remaining)
-
-### Up Next (v1.2 — AI Recipe Import)
-* **AI-Powered Recipe Import (Gemini):** Import recipes via a Google AI Studio `GEMINI_API_KEY` (stored locally in `.env`, never committed to git) from Instagram Reels (video + caption), standard recipe URLs, and user-assisted NYT Cooking / paywalled recipes (pasted text, screenshots, or Print-to-PDF), extracting original quantities and deterministically normalising them to `Serves 2` in Python before opening the Recipe Editor for review.
 
 ### Quality-of-Life (Quick Wins)
 * **Item Notes UI:** Optional per-item shopping notes input on the List page *(backend column ready; UI pending)*.
