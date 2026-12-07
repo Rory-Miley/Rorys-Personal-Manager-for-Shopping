@@ -4,6 +4,14 @@ All notable changes to **RPM-Shoppin'** will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.1.1] - 2026-12-07
+
+### Added
+- Added an executable server-side SQLite snapshot helper script ([deploy/snapshot_db.sh](deploy/snapshot_db.sh)) supporting WAL-safe live snapshots with `PRAGMA integrity_check`, optional `--backup` timestamped copies in `/data/backups/`, and ready-to-copy `scp` / local `uvicorn` commands.
+
+### Changed
+- Bumped app version to `v1.1.1` ([version.ts](frontend/src/version.ts), [package.json](frontend/package.json), [sw.js](frontend/public/sw.js) `rpm-shoppin-v6`) and updated [GEMINI.md](GEMINI.md) snapshot instructions.
+
 ## [1.1] - 2026-12-06
 
 ### Added

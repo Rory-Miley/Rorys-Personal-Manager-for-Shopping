@@ -1,4 +1,4 @@
-const CACHE_NAME = "rpm-shoppin-v5";
+const CACHE_NAME = "rpm-shoppin-v6";
 const APP_SHELL = [
   "/",
   "/manifest.json",

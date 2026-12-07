@@ -25,7 +25,7 @@
 7. **Production Database Safety & Migration Warnings:**
    * The live Asahi Linux server stores SQLite outside git at `../data/rpm_shop.db` (mounted to `/data/rpm_shop.db` in Docker) and `*.db` is gitignored, so `git pull` / `git push` never syncs or overwrites live data (and `.db` files must **never** be committed to GitHub).
    * **Prompt for Live DB Snapshot Before Schema/Format Changes:** Whenever starting work that modifies SQLite schema, `UNIQUE`/foreign-key constraints, or catalogue/recipe data formats, prompt the user to grab a fresh read-only snapshot from the server first and give them the exact commands to run (so migrations are tested locally against real production data via `RPM_SHOP_DB_PATH`):
-     1. Server snapshot (flushes `WAL` safely while live): `docker exec rpm-shoppin python3 -c "import sqlite3; s=sqlite3.connect('/data/rpm_shop.db'); d=sqlite3.connect('/data/rpm_shop_snapshot.db'); s.backup(d); d.close(); s.close()"`
+     1. Server snapshot (flushes `WAL` safely while live): run `./deploy/snapshot_db.sh` in the server repo root (pass `--backup` to also save a timestamped copy under `/data/backups/`). Manual fallback one-liner: `docker exec rpm-shoppin python3 -c "import sqlite3; s=sqlite3.connect('/data/rpm_shop.db'); d=sqlite3.connect('/data/rpm_shop_snapshot.db'); s.backup(d); d.close(); s.close()"`
      2. Copy to Mac (`/tmp`, outside git): `scp <user>@<server-ip>:<path-to-data>/rpm_shop_snapshot.db /tmp/rpm_shop_prod_copy.db`
      3. Run local backend against it: `RPM_SHOP_DB_PATH=/tmp/rpm_shop_prod_copy.db .venv/bin/uvicorn backend.main:app --reload --port 8000`
    * Any future schema, constraint, catalogue-seed, or data-format changes in `backend/db.py` or `backend/main.py` must include non-destructive, idempotent migration logic (`PRAGMA table_info` / `app_meta` version checks) so custom items, aliases, and recipes added on the deployed server are preserved.
@@ -42,8 +42,7 @@ Before finishing any work session:
 ---
 
 ## Last Session Summary
-* **Date:** 2026-12-06
+* **Date:** 2026-12-07
 * **Work Done:**
-  * Tagged and pushed the live baseline commit (`6ef2769`) as `V1.0` in git, added versioning/release-prompt rules and production DB-safety/migration warning rules to `GEMINI.md`, and restructured the `README.md` feature roadmap.
-  * Released **v1.1** (tagged `V1.1` and pushed to `origin`): added the subtle grey `v1.1` version pill in the header (`frontend/src/version.ts`, `frontend/package.json`, `frontend/public/sw.js` `v5`), full in-place recipe editing (`PATCH /api/recipes/{id}` UI) with `prep_time`, `cook_time`, comma-separated `tags`, clickable `source_url` links, automatic `item_sources.source_label` syncing on rename, `Serves 2` recipe defaults, a live `Serves` reading dropdown (carrying into `+ To List`), explicit `Scale ingredients` / `Label only` / `Normalise to Serves 2` edit actions, and deterministic Python scaling helpers (`scale_ingredient_quantity`, `scale_recipe_ingredients`).
-* **Next Up:** Pull and rebuild `v1.1` on the Asahi Linux server (`git pull && docker compose -f deploy/compose.yaml up -d --build`), then start **v1.2 — Phase 2 (Gemini AI Recipe Import)** for Instagram Reels, standard recipe URLs, and user-assisted NYT Cooking imports using a local `GEMINI_API_KEY` in `.env`.
+  * Released **v1.1.1** (tagged `V1.1.1` and pushed to `origin`): added executable server-side live SQLite snapshot helper script ([deploy/snapshot_db.sh](deploy/snapshot_db.sh)) with `PRAGMA integrity_check`, optional `--backup` timestamped backups in `/data/backups/`, automatic host mount detection, and ready-to-copy `scp` / local `uvicorn` commands; bumped version to `v1.1.1` ([version.ts](frontend/src/version.ts), [package.json](frontend/package.json), [sw.js](frontend/public/sw.js) `rpm-shoppin-v6`) and updated [CHANGELOG.md](CHANGELOG.md) and [GEMINI.md](GEMINI.md).
+* **Next Up:** Pull `v1.1.1` on the Asahi Linux server (`git pull`), run `./deploy/snapshot_db.sh`, copy the snapshot to `/tmp/rpm_shop_prod_copy.db`, and build **v1.2** (AI Recipe Import with Gemini `AQ.` key, `catalog_items.is_pantry`, and self-updating `yt-dlp` binary).
